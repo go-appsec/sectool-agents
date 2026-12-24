@@ -23,8 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// streamProvider serves one pre-built stream or error per call, for turns a
-// ScriptedTurn cannot express: a stream that reports usage and then fails.
+// streamProvider serves scripted streams and errors.
 type streamProvider struct {
 	turns []streamTurn
 	next  atomic.Int32
@@ -46,8 +45,7 @@ func (p *streamProvider) Stream(_ context.Context, _ llm.Request) (llm.Stream, e
 	return p.turns[i].stream, p.turns[i].err
 }
 
-// truncatedUsageTurn is a stream that reports usage and ends without a finish
-// reason, the shape a mid-body failure takes.
+// truncatedUsageTurn reports usage before truncation.
 func truncatedUsageTurn(u llm.Usage) streamTurn {
 	events := append(evText("partial"),
 		llm.Event{Type: llm.EventUsage, Usage: u})
@@ -71,8 +69,7 @@ func failingTurns(n int, err error) []streamTurn {
 	return turns
 }
 
-// droppingCompactor compacts in place: each pass drops the oldest post-system
-// message while more than one remains.
+// droppingCompactor drops the oldest post-system message per pass.
 type droppingCompactor struct{ stubCompactor }
 
 func (c *droppingCompactor) MaybeCompact(_ context.Context, h *History) error {
@@ -130,7 +127,7 @@ func TestDrain_ToolDispatch(t *testing.T) {
 		assert.Equal(t, "done", sum.AssistantText)
 		assert.Empty(t, sum.EscalationReason)
 
-		// one user turn per result block on the wire, in call order
+		// wire has one user turn per result
 		reqs := p.Requests()
 		require.Len(t, reqs, 2)
 		results := resultBlocks(reqs[1])
@@ -140,7 +137,7 @@ func TestDrain_ToolDispatch(t *testing.T) {
 		assert.Equal(t, "echo", tr.ToolName)
 		assert.Equal(t, "echoed {\"x\":1}", tr.Content[0].(llm.TextBlock).Text)
 		assert.False(t, tr.IsError)
-		// the stored entry keeps the per-result granularity compaction reads
+		// storage keeps per-result entries
 		stored := toolResults(a.Snapshot())
 		require.Len(t, stored, 1)
 		assert.Equal(t, "c1", stored[0].ToolCallID)
@@ -184,8 +181,7 @@ func TestDrain_ToolDispatch(t *testing.T) {
 		a.Query("go")
 		_, err := a.Drain(t.Context())
 		require.NoError(t, err)
-		// stored verbatim; Prepare pads the blank result on the wire as it did
-		// for the padded blank the old request builder sent
+		// storage stays blank, Prepare inserts a placeholder
 		stored := toolResults(a.Snapshot())
 		require.Len(t, stored, 1)
 		assert.Empty(t, stored[0].Content)
@@ -195,8 +191,7 @@ func TestDrain_ToolDispatch(t *testing.T) {
 	})
 
 	t.Run("raw_invalid_repairable_reaches_handler", func(t *testing.T) {
-		// a fenced input is not JSON, which the kernel would answer as malformed;
-		// the plan hands the handler the repaired arguments instead
+		// fenced input reaches the handler as repaired JSON
 		pool, _ := scriptedPool(1, turnCalls(evCall("c1", "echo", "```json\n{\"x\":1}\n```")), turnText("done"))
 		var got json.RawMessage
 		a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", Pool: pool})
@@ -217,8 +212,7 @@ func TestDrain_ToolDispatch(t *testing.T) {
 	})
 
 	t.Run("duplicate_names_last_wins", func(t *testing.T) {
-		// the kernel fails a step on a duplicate tool name, where the registry
-		// used to offer both schemas and dispatch the last handler
+		// duplicate tool names keep the last definition
 		pool, p := scriptedPool(1, turnCalls(evCall("c1", "echo", `{}`)), turnText("done"))
 		a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", Pool: pool})
 		tool := func(text string) ToolDef {
@@ -244,7 +238,7 @@ func TestDrain_ToolDispatch(t *testing.T) {
 		var echo ToolDef
 		echo = ToolDef{Name: "echo", Schema: map[string]any{"type": "object"},
 			Handler: func(_ context.Context, _ json.RawMessage) ToolResult {
-				// the swap lands between the step's dispatch and the next request
+				// tool swap before the next request
 				a.SetTools([]ToolDef{echo, late})
 				return ToolResult{Text: "ok"}
 			}}
@@ -290,7 +284,7 @@ func TestDrain_FuzzyToolName(t *testing.T) {
 		assert.Equal(t, "mcp_sectool__proxy_poll", sum.ToolCalls[0].Name)
 		assert.Equal(t, "mcp_sectool__proxy_poll", fuzzyReceived)
 		assert.Equal(t, "mcp__sectool__proxy_poll", fuzzyResolved)
-		// the rename does not leak: the stored result carries the emitted name
+		// stored result keeps the emitted name
 		stored := toolResults(a.Snapshot())
 		require.Len(t, stored, 1)
 		assert.Equal(t, "mcp_sectool__proxy_poll", stored[0].ToolName)
@@ -317,9 +311,7 @@ func TestDrain_FuzzyToolName(t *testing.T) {
 	})
 
 	t.Run("unknown_tool_keeps_outcome", func(t *testing.T) {
-		// today's wording, callbacks, record and arg-derived flow ids survive
-		// through the planned answer, none of which the kernel's synthetic
-		// result reaches
+		// unknown-tool outcome keeps its record and flow IDs
 		pool, _ := scriptedPool(1, turnCalls(evCall("c1", "totally_unrelated", `{"flow_id":"abc12345"}`)), turnText("done"))
 		var fuzzyFired bool
 		var seq []string
@@ -336,7 +328,7 @@ func TestDrain_FuzzyToolName(t *testing.T) {
 				seq = append(seq, "end:"+name)
 			},
 			FlowIDExtractor: func(sources ...any) []string {
-				// the real extractor reads decoded argument maps and text alike
+				// extractor reads argument maps and text
 				var out []string
 				for _, s := range sources {
 					switch v := s.(type) {
@@ -422,7 +414,7 @@ func TestDrain_MalformedArgs(t *testing.T) {
 			assert.True(t, m.IsErrorResult())
 			assert.Contains(t, m.Content, `"properties"`)
 		}
-		// the next request carries the schema-bearing text beside the calls
+		// next request includes schema-bearing errors
 		reqs := p.Requests()
 		results := resultBlocks(reqs[1])
 		require.Len(t, results, 3)
@@ -438,8 +430,7 @@ func TestDrain_MalformedArgs(t *testing.T) {
 func TestDrain_Retry(t *testing.T) {
 	t.Parallel()
 
-	// the drain's one retry ladder lives on the kernel, shaped like the
-	// transport's; a.sleep records waits so no rung is slept in wall-clock time
+	// kernel retries with stubbed backoff
 	newAgent := func(p llm.Provider) *OpenAIAgent {
 		a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", Pool: NewClientPool(&loopClient{p, loopModel()}, 1)})
 		a.sleep = func(context.Context, time.Duration) error { return nil }
@@ -447,8 +438,7 @@ func TestDrain_Retry(t *testing.T) {
 	}
 
 	t.Run("transient_errors_retried", func(t *testing.T) {
-		// only an after-first-byte failure reaches the loop's ladder, and every
-		// recoverable attempt re-requests without rebuilding
+		// recoverable stream failures are retried
 		p := &streamProvider{turns: []streamTurn{
 			{err: llm.ErrStreamTruncated},
 			{stream: &llm.SliceStream{Events: evText("cut"), Error: llm.ErrStreamTruncated}},
@@ -463,8 +453,7 @@ func TestDrain_Retry(t *testing.T) {
 		assert.Equal(t, int32(3), p.next.Load())
 	})
 
-	// the drain ladder shortened with no per-exchange cap to back it: three waits
-	// run before the failure surfaces, four attempts in all
+	// three retries follow the initial attempt
 	t.Run("exhausted_returns_error", func(t *testing.T) {
 		p := &streamProvider{turns: failingTurns(drainStallRetries+1, llm.ErrStreamTruncated)}
 		a := newAgent(p)
@@ -476,7 +465,7 @@ func TestDrain_Retry(t *testing.T) {
 	})
 
 	t.Run("model_error_not_retried", func(t *testing.T) {
-		// 4xx non-overflow propagates on first attempt; retrying won't fix a bad request
+		// non-overflow 4xx is not retried
 		apiErr := &llm.APIError{Status: 400, Message: "bad request"}
 		p := &streamProvider{turns: []streamTurn{{err: apiErr}, {stream: &llm.SliceStream{Events: turnText("ok").Events}}}}
 		a := newAgent(p)
@@ -487,8 +476,7 @@ func TestDrain_Retry(t *testing.T) {
 	})
 
 	t.Run("spent_rate_limit_propagates", func(t *testing.T) {
-		// a 429 the transport already spent its ladder on carries Retryable
-		// false, so the loop adds no wait of its own
+		// spent rate limit is not retried
 		apiErr := &llm.APIError{Status: 429, Message: "rate limited", RetryAfter: 100 * time.Millisecond}
 		p := &streamProvider{turns: []streamTurn{{err: apiErr}, {stream: &llm.SliceStream{Events: turnText("ok").Events}}}}
 		a := newAgent(p)
@@ -499,9 +487,7 @@ func TestDrain_Retry(t *testing.T) {
 	})
 
 	t.Run("retryable_rate_limit_waits", func(t *testing.T) {
-		// the wire marks a 429 retryable whatever the transport spent, so the
-		// kernel honours it once more before giving up; the wait records through
-		// the seam instead of sleeping the rung
+		// retryable rate limit uses the recorded backoff
 		apiErr := &llm.APIError{Status: 429, Message: "rate limited", Retryable: true}
 		p := &streamProvider{turns: []streamTurn{{err: apiErr}, {stream: &llm.SliceStream{Events: turnText("ok").Events}}}}
 		a := newAgent(p)
@@ -513,10 +499,7 @@ func TestDrain_Retry(t *testing.T) {
 	})
 
 	t.Run("retried_usage_reaches_summary", func(t *testing.T) {
-		// the retried-away attempts bill through RetryUsage into the same total the
-		// per-request callbacks feed; TokensIn stays the last step's prompt count.
-		// Model is test-unique: a successful append feeds the shared calibration
-		// EMA, and this bucket must not skew other tests' estimates
+		// retries add billed output, test model isolates calibration
 		p := &streamProvider{turns: []streamTurn{
 			truncatedUsageTurn(llm.Usage{Input: 7, Output: 2}),
 			truncatedUsageTurn(llm.Usage{Input: 8, Output: 3}),
@@ -528,13 +511,12 @@ func TestDrain_Retry(t *testing.T) {
 		sum, err := a.Drain(t.Context())
 		require.NoError(t, err)
 		assert.Equal(t, "ok", sum.AssistantText)
-		assert.Equal(t, 9, sum.TokensOut) // 2 + 3 retried away, 4 for the step
+		assert.Equal(t, 9, sum.TokensOut) // retried output plus landed output
 		assert.Equal(t, 9, sum.TokensIn)
 	})
 
 	t.Run("failed_usage_reaches_summary", func(t *testing.T) {
-		// a step that fails before appending fires no OnStepEnd; its billed spend
-		// reaches the total through TurnSummary.Unlanded instead
+		// unlanded step usage reaches the summary
 		p := &streamProvider{turns: []streamTurn{
 			{stream: &llm.SliceStream{
 				Events: append(evText("partial"), llm.Event{Type: llm.EventUsage, Usage: llm.Usage{Input: 7, Output: 2}}),
@@ -546,7 +528,7 @@ func TestDrain_Retry(t *testing.T) {
 		sum, err := a.Drain(t.Context())
 		require.ErrorIs(t, err, llm.ErrStopError)
 		assert.Equal(t, escalationError, sum.EscalationReason)
-		assert.Empty(t, sum.ToolCalls) // no OnStepEnd fired
+		assert.Empty(t, sum.ToolCalls) // no step result fired
 		assert.Equal(t, 2, sum.TokensOut)
 	})
 }
@@ -555,7 +537,7 @@ func TestDrain_Overflow(t *testing.T) {
 	t.Parallel()
 
 	t.Run("recovery_shrinks_truncates_retries_once", func(t *testing.T) {
-		// Recovery must force-hard-truncate and retry without consuming a retry attempt
+		// overflow truncates and retries without using a retry rung
 		p := &streamProvider{turns: []streamTurn{
 			{err: llmOverflowErr(400, "Context size has been exceeded.")},
 			{stream: &llm.SliceStream{Events: turnText("ok after truncate").Events}},
@@ -563,11 +545,11 @@ func TestDrain_Overflow(t *testing.T) {
 		var overflows, truncates int32
 		a := NewOpenAIAgent(OpenAIAgentConfig{
 			Model: "m", Pool: NewClientPool(&loopClient{p, loopModel()}, 1),
-			MaxContext:        64_000, // above the seeded history so the ceiling can shrink below it
+			MaxContext:        64_000, // history starts below the ceiling
 			OnContextOverflow: func() { atomic.AddInt32(&overflows, 1) },
 			OnHardTruncate:    func(CompactionReport) { atomic.AddInt32(&truncates, 1) },
 		})
-		// 12 messages x ~3000 tokens clears the half-ceiling watermark (32_000)
+		// seed history above the half-ceiling watermark
 		big := strings.Repeat("y", 12_000)
 		for range 6 {
 			a.history.Append(Message{
@@ -588,16 +570,14 @@ func TestDrain_Overflow(t *testing.T) {
 		assert.Empty(t, sum.EscalationReason)
 		assert.Equal(t, int32(2), p.next.Load())
 		assert.Less(t, a.history.EstimateTokens(), beforeTokens)
-		// Effective-max shrinks so the next turn compacts before re-hitting the same rejection
+		// lower ceiling triggers compaction next turn
 		assert.Less(t, a.history.EffectiveMaxContext(), a.history.MaxContext())
 		assert.Equal(t, int32(1), atomic.LoadInt32(&overflows))
 		assert.Equal(t, int32(1), atomic.LoadInt32(&truncates))
 	})
 
 	t.Run("abandoned_usage_in_retry", func(t *testing.T) {
-		// an attempt abandoned for overflow joins TurnSummary.RetryUsage, which
-		// foldRunUsage folds into the total: the spend is kept, and the per-step
-		// lines carry only the attempt that landed
+		// abandoned attempt usage joins the summary
 		p := &streamProvider{turns: []streamTurn{
 			{stream: &llm.SliceStream{
 				Events: append(evText("partial"),
@@ -610,9 +590,9 @@ func TestDrain_Overflow(t *testing.T) {
 		}}
 		a := NewOpenAIAgent(OpenAIAgentConfig{
 			Model: t.Name(), Pool: NewClientPool(&loopClient{p, loopModel()}, 1),
-			MaxContext: 64_000, // above the seeded history so the ceiling can shrink below it
+			MaxContext: 64_000, // history starts below the ceiling
 		})
-		// 12 messages x ~3000 tokens clear the half-ceiling watermark (32_000)
+		// seed history above the half-ceiling watermark
 		big := strings.Repeat("y", 12_000)
 		for range 6 {
 			a.history.Append(Message{
@@ -628,12 +608,12 @@ func TestDrain_Overflow(t *testing.T) {
 		sum, err := a.Drain(t.Context())
 		require.NoError(t, err)
 		assert.Equal(t, int32(2), p.next.Load())
-		assert.Equal(t, 40, sum.TokensIn)  // the abandoned attempt's prompt never lands
-		assert.Equal(t, 12, sum.TokensOut) // 7 abandoned plus 5 for the landed attempt
+		assert.Equal(t, 40, sum.TokensIn)  // landed prompt count wins
+		assert.Equal(t, 12, sum.TokensOut) // abandoned plus landed output
 	})
 
 	t.Run("repeated_rejection_capped", func(t *testing.T) {
-		// rejection -> force-truncate -> one retry -> propagate (must not loop)
+		// repeated rejection stops after one retry
 		p := &streamProvider{turns: []streamTurn{
 			{err: llmOverflowErr(400, "Context size has been exceeded.")},
 			{err: llmOverflowErr(400, "Context size has been exceeded.")},
@@ -643,7 +623,7 @@ func TestDrain_Overflow(t *testing.T) {
 		a := NewOpenAIAgent(OpenAIAgentConfig{
 			Model: "m", Pool: NewClientPool(&loopClient{p, loopModel()}, 1), MaxContext: 4096,
 		})
-		// seed just enough history that ForceHardTruncate can drop something
+		// seed history for hard truncation
 		big := strings.Repeat("z", 1_500)
 		for range 4 {
 			a.history.Append(Message{
@@ -664,8 +644,7 @@ func TestDrain_Overflow(t *testing.T) {
 	})
 
 	t.Run("overflow_below_watermark", func(t *testing.T) {
-		// a misclassified overflow with a small history must propagate without
-		// shrinking the ceiling or truncating history
+		// misclassified overflow leaves history unchanged
 		p := &streamProvider{turns: []streamTurn{{err: llmOverflowErr(400, "Context size has been exceeded.")}}}
 		a := NewOpenAIAgent(OpenAIAgentConfig{
 			Model: "m", Pool: NewClientPool(&loopClient{p, loopModel()}, 1), MaxContext: 64_000,
@@ -691,7 +670,7 @@ func TestDrain_ParallelTools(t *testing.T) {
 			calls[i] = evCall(fmt.Sprintf("c%d", i), "probe", fmt.Sprintf(`{"n":%d}`, i))
 		}
 		pool, p := scriptedPool(1, turnCalls(calls...), turnText("done"))
-		// gates[i] releases handler i (closed in reverse); started[i] fires when handler i begins
+		// gates release handlers in reverse order
 		gates := make([]chan struct{}, n)
 		started := make([]chan struct{}, n)
 		for i := range gates {
@@ -767,7 +746,7 @@ func TestDrain_PerToolTimeout(t *testing.T) {
 			Name:   "slow",
 			Schema: map[string]any{"type": "object"},
 			Handler: func(ctx context.Context, _ json.RawMessage) ToolResult {
-				<-ctx.Done() // honour ctx so the timeout fires deterministically
+				<-ctx.Done() // honor ctx for deterministic timeout
 				return ToolResult{Text: "unused"}
 			},
 		}})
@@ -893,8 +872,7 @@ func TestDrain_RequestCallbacks(t *testing.T) {
 	})
 
 	t.Run("failed_call_reports_usage", func(t *testing.T) {
-		// a stream that bills and then truncates: the retried attempt's end
-		// carries what the server already charged
+		// failed attempt retains billed usage
 		p := &streamProvider{turns: []streamTurn{
 			truncatedUsageTurn(llm.Usage{Input: 7, Output: 2}),
 			{stream: &llm.SliceStream{Events: turnText("ok").Events}},
@@ -941,8 +919,7 @@ func TestDrain_RequestCallbacks(t *testing.T) {
 		assert.ErrorIs(t, callErr, context.Canceled)
 	})
 	t.Run("contract_violation_reports_error", func(t *testing.T) {
-		// a reply stopping on error with none carried is the kernel's verdict,
-		// not a clean request: OnRequestEnd receives llm.ErrStopError
+		// stop error reaches the request callback
 		p := &streamProvider{turns: []streamTurn{{stream: &llm.SliceStream{
 			Events: []llm.Event{{Type: llm.EventDone, StopReason: llm.StopError}},
 		}}}}
@@ -967,14 +944,11 @@ func TestDrain_RequestCallbacks(t *testing.T) {
 func TestDrain_TokensInKeptOnNoUsage(t *testing.T) {
 	t.Parallel()
 
-	// a provider that reports usage on some steps and not others keeps the last
-	// real prompt count; a usage-less step must not zero it. Model is test-unique:
-	// a successful append feeds the shared calibration EMA, and this bucket must
-	// not skew other tests' estimates.
+	// missing usage preserves the prompt count, test model isolates calibration
 	p := &streamProvider{turns: []streamTurn{
 		{stream: &llm.SliceStream{Events: withUsage(turnCalls(evCall("c1", "echo", `{}`)),
 			llm.Usage{Input: 100, Output: 5}).Events}},
-		{stream: &llm.SliceStream{Events: turnText("done").Events}}, // reports no usage
+		{stream: &llm.SliceStream{Events: turnText("done").Events}}, // no usage reported
 	}}
 	a := NewOpenAIAgent(OpenAIAgentConfig{Model: t.Name(), Pool: NewClientPool(&loopClient{p, loopModel()}, 1)})
 	a.SetTools([]ToolDef{{
@@ -985,19 +959,17 @@ func TestDrain_TokensInKeptOnNoUsage(t *testing.T) {
 	sum, err := a.Drain(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 100, sum.TokensIn)
-	assert.Equal(t, 5, sum.TokensOut) // the usage-less step adds nothing
+	assert.Equal(t, 5, sum.TokensOut) // usage-less step adds nothing
 }
 
-// tailModel is loopModel with the user-tail quirk, so Prepare appends a
-// synthetic user turn after a history ending on tool results.
+// tailModel requires a user tail after tool results.
 func tailModel() llm.Model {
 	m := loopModel()
 	m.Caps.RequiresUserTail = true
 	return m
 }
 
-// estimateProvider bills every request at its own prepared estimate, the whole
-// prompt a real provider prices: fixed part plus messages.
+// estimateProvider bills each request at its prepared estimate.
 type estimateProvider struct {
 	reqs []llm.Request
 }
@@ -1015,19 +987,15 @@ func (p *estimateProvider) Stream(_ context.Context, req llm.Request) (llm.Strea
 func TestDrain_PreparedRequestCalibration(t *testing.T) {
 	t.Parallel()
 
-	// A history that triggers a Prepare injection calibrates on the message-only
-	// basis: the provider bills the whole prepared prompt, the drain strips the
-	// fixed part off the report, so the factor the drain learns is 1.0. A raw
-	// history rebuild would sit below the bill, since the injected user tail and
-	// the tool schema are context the provider priced.
-	model := t.Name() // test-unique: the drain feeds the shared calibration EMA
+	// calibration uses message counts, excluding fixed request costs
+	model := t.Name() // test-unique calibration bucket
 	p := &estimateProvider{}
 	a := NewOpenAIAgent(OpenAIAgentConfig{Model: model, Pool: NewClientPool(&loopClient{p, tailModel()}, 1)})
 	a.SetTools([]ToolDef{
 		{Name: "echo", Schema: map[string]any{"type": "object"},
 			Handler: func(context.Context, json.RawMessage) ToolResult { return ToolResult{Text: "ok"} }},
 	})
-	// ends on tool results, so Prepare injects the user tail the caps require
+	// tool-result history requires a prepared user tail
 	a.history.Append(Message{Role: RoleUser, Content: "go"})
 	a.history.Append(Message{Role: RoleAssistant, ToolCalls: []ToolCall{
 		{ID: "c1", Function: ToolFunction{Name: "echo", Arguments: "{}"}},
@@ -1044,14 +1012,14 @@ func TestDrain_PreparedRequestCalibration(t *testing.T) {
 	prepared := p.reqs[0]
 	bill := tokens.EstimatePrepared(prepared)
 	require.Positive(t, bill)
-	// the tail rode only on the prepared request, never into stored history
+	// prepared request alone carries the user tail
 	assert.Len(t, prepared.Messages, len(wire)+1)
 	var raw int
 	for _, m := range wire {
 		raw += rawMessageTokens(m)
 	}
-	assert.Less(t, raw, bill) // the tool schema and the tail ride the bill alone
-	// the learned factor pairs the message prediction with the stripped report
+	assert.Less(t, raw, bill) // fixed costs appear only in bill
+	// message prediction matches the stripped report
 	assert.InDelta(t, 1.0, Calibration(model), 0.001)
 }
 
@@ -1059,9 +1027,7 @@ func TestDrain_PreparedRequestCalibration(t *testing.T) {
 func TestDrain_ThinkReplayWire(t *testing.T) {
 	t.Parallel()
 
-	// end to end through the SDK: KeepThinkTurns keeps the newest inline span
-	// on the wire and strips the older one, the round trip RequiresThinkingAsText
-	// restored
+	// SDK round trip retains only the newest inline span
 	var body []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ = io.ReadAll(r.Body)
@@ -1097,13 +1063,12 @@ func TestDrain_ThinkReplayWire(t *testing.T) {
 			assistants = append(assistants, m.Content)
 		}
 	}
-	require.Len(t, assistants, 2) // the two replayed turns on this request
+	require.Len(t, assistants, 2) // two replayed assistant turns
 	assert.NotContains(t, assistants[0], "<think>")
 	assert.Contains(t, assistants[1], "<think>plan B</think>")
 }
 
-// thinkingTurn scripts a reply whose only content is a thinking block carried
-// on field, the shape a reasoning_content delta takes.
+// thinkingTurn scripts a field-carried thinking block.
 func thinkingTurn(text, field string) llm.ScriptedTurn {
 	block := llm.ThinkingBlock{Text: text, Field: field}
 	return llm.ScriptedTurn{Events: append([]llm.Event{
@@ -1141,7 +1106,7 @@ func TestDrain_Reasoning(t *testing.T) {
 		assert.Contains(t, assistants[0].Content, "<think>plan A</think>")
 		assert.Contains(t, assistants[1].Content, "<think>plan B</think>")
 
-		// the third request kept the newest span and stripped the older one
+		// third request retains only the newest span
 		var sent []string
 		for _, m := range p.Requests()[2].Messages {
 			if m.Role == llm.RoleAssistant {
@@ -1174,8 +1139,7 @@ func TestDrain_Reasoning(t *testing.T) {
 	})
 
 	t.Run("structured_not_replayed", func(t *testing.T) {
-		// Replay blanks ReasoningContent; reasoning stays output-only, and an
-		// assistant turn left with nothing to send drops from the wire
+		// field reasoning is omitted from replay
 		pool, p := scriptedPool(1, thinkingTurn("prior turn reasoning", "reasoning_content"), turnText("final answer"))
 		a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", Pool: pool, Reasoning: NewReasoningHandler()})
 		a.Query("first")
@@ -1185,8 +1149,7 @@ func TestDrain_Reasoning(t *testing.T) {
 		_, err = a.Drain(t.Context())
 		require.NoError(t, err)
 
-		// no thinking block reaches the wire, and the assistant turn Replay
-		// emptied drops from it entirely
+		// emptied assistant turn is omitted from the wire
 		for _, m := range p.Requests()[1].Messages {
 			for _, b := range m.Content {
 				_, isThinking := b.(llm.ThinkingBlock)
@@ -1194,7 +1157,7 @@ func TestDrain_Reasoning(t *testing.T) {
 			}
 			assert.NotEqual(t, llm.RoleAssistant, m.Role)
 		}
-		// History retains raw reasoning for summaries
+		// history retains reasoning for summaries
 		assert.True(t, slices.ContainsFunc(a.history.Snapshot(), func(m Message) bool {
 			return m.Role == RoleAssistant && m.ReasoningContent == "prior turn reasoning"
 		}))
@@ -1210,7 +1173,7 @@ func TestDrain_FlowIDExtraction(t *testing.T) {
 			turnText("touched flow_id=from-text"))
 		a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", Pool: pool,
 			FlowIDExtractor: func(sources ...any) []string {
-				// the real extractor reads decoded argument maps and text alike
+				// extractor reads argument maps and text
 				var out []string
 				for _, s := range sources {
 					switch v := s.(type) {
@@ -1244,15 +1207,13 @@ func TestDrain_Cancel(t *testing.T) {
 	t.Parallel()
 
 	t.Run("cancel_before_first_byte_stores_nothing", func(t *testing.T) {
-		// the kernel appends whatever partial reply it assembled once the stream
-		// opened; with no events that reply is blank, and a blank aborted assistant
-		// is noise in history, summaries and estimates. No calls means nothing orphans.
-		p := newGatedProvider(gateTurn{}) // no gate: blocks until closed
+		// empty aborted reply is not stored
+		p := newGatedProvider(gateTurn{}) // blocks until closed
 		a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", Pool: NewClientPool(&loopClient{p, loopModel()}, 1)})
 		a.Query("go")
 		errCh := make(chan error, 1)
 		go func() { _, err := a.Drain(t.Context()); errCh <- err }()
-		<-p.started // the stream opened, so the kernel will append the reply
+		<-p.started // stream opened
 		a.Interrupt()
 		require.ErrorIs(t, <-errCh, ErrDrainInterrupted)
 
@@ -1262,15 +1223,14 @@ func TestDrain_Cancel(t *testing.T) {
 	})
 
 	t.Run("mid_stream_appends_partial_and_fills", func(t *testing.T) {
-		// the stream delivered text and a call before the interrupt: the
-		// partial reply persists and every call is answered
+		// partial reply and tool result are stored
 		call := evCall("c1", "echo", `{}`)
 		events := append(evText("partial"),
 			llm.Event{Type: llm.EventToolCallStart, Index: 1, ToolCallID: call.ID, ToolName: call.Name},
 			llm.Event{Type: llm.EventToolCallDelta, Index: 1, Text: string(call.Input)},
 			llm.Event{Type: llm.EventToolCallEnd, Index: 1, Block: call},
 		)
-		p := newGatedProvider(gateTurn{events: events}) // no gate: blocks until closed
+		p := newGatedProvider(gateTurn{events: events}) // blocks until closed
 		a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", Pool: NewClientPool(&loopClient{p, loopModel()}, 1)})
 		a.SetTools([]ToolDef{{
 			Name: "echo", Schema: map[string]any{"type": "object"},
@@ -1280,7 +1240,7 @@ func TestDrain_Cancel(t *testing.T) {
 		errCh := make(chan error, 1)
 		go func() { _, err := a.Drain(t.Context()); errCh <- err }()
 		<-p.started
-		<-p.waiting // the drain consumed the text and the call before the interrupt
+		<-p.waiting // events consumed before interruption
 		a.Interrupt()
 		require.ErrorIs(t, <-errCh, ErrDrainInterrupted)
 
@@ -1312,7 +1272,7 @@ func TestDrain_Cancel(t *testing.T) {
 		<-started
 		a.Interrupt()
 		require.ErrorIs(t, <-errCh, ErrDrainInterrupted)
-		// the transcript stays well formed: the call has a result of some kind
+		// interrupted call has a result
 		stored := toolResults(a.Snapshot())
 		require.Len(t, stored, 1)
 		assert.Equal(t, "c1", stored[0].ToolCallID)
@@ -1332,8 +1292,7 @@ func TestDrain_Cancel(t *testing.T) {
 	})
 
 	t.Run("outer_deadline_propagates", func(t *testing.T) {
-		// a deadline on the caller's context is not a turn timeout; it must
-		// surface as an error instead of feeding the stall counters
+		// caller deadline is not a turn timeout
 		p := newGatedProvider(gateTurn{})
 		a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", Pool: NewClientPool(&loopClient{p, loopModel()}, 1)})
 		a.Query("hi")
@@ -1401,8 +1360,7 @@ func TestDrain_Concurrency(t *testing.T) {
 		}()
 		<-p.started
 
-		// Second Drain registers while the first is still winding down;
-		// the first's cleanup must not drop the second's cancel handle.
+		// newer Drain keeps its cancel handle
 		second := make(chan struct{})
 		go func() {
 			defer close(second)
@@ -1410,7 +1368,7 @@ func TestDrain_Concurrency(t *testing.T) {
 		}()
 		<-p.started
 
-		// Release only the first Drain so its cleanup runs before Interrupt.
+		// finish the first Drain before Interrupt
 		close(gates[0])
 		<-first
 		a.Interrupt()
@@ -1427,8 +1385,7 @@ func TestDrain_StepLimit(t *testing.T) {
 	t.Parallel()
 
 	t.Run("cap_dispatches_every_round_then_fills", func(t *testing.T) {
-		// one round of budget: its call runs, the next reply's calls are answered
-		// with the step-limit text and never reach a handler
+		// capped reply receives step-limit text
 		pool, p := scriptedPool(1, turnCalls(evCall("c1", "echo", `{}`)), turnCalls(evCall("c2", "echo", `{}`)))
 		var handlerCalls int
 		a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", Pool: pool})
@@ -1445,7 +1402,7 @@ func TestDrain_StepLimit(t *testing.T) {
 		assert.True(t, sum.TimedOut)
 		assert.Equal(t, escalationSilent, sum.EscalationReason)
 		assert.Equal(t, 1, handlerCalls)
-		require.Len(t, p.Requests(), 2) // the budgeted round, then the capped reply
+		require.Len(t, p.Requests(), 2) // budgeted round plus capped reply
 		require.Len(t, sum.ToolCalls, 2)
 		assert.Equal(t, "ran", sum.ToolCalls[0].ResultSummary)
 		assert.False(t, sum.ToolCalls[0].IsError)
@@ -1497,7 +1454,7 @@ func TestDrain_Compactor(t *testing.T) {
 	})
 
 	t.Run("non_pressure_error_escalates_silent", func(t *testing.T) {
-		// today's outcome for a failed pass: silent escalation with the error kept
+		// compaction failure escalates silently
 		pool, p := scriptedPool(1)
 		boom := errors.New("boom")
 		a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", Pool: pool, Compactor: &stubCompactor{err: boom}})
@@ -1510,8 +1467,7 @@ func TestDrain_Compactor(t *testing.T) {
 	})
 
 	t.Run("in_place_compaction_reaches_next_request", func(t *testing.T) {
-		// MaybeCompact mutates History in place; the kernel must rebuild the
-		// request from the fresh view rather than send the pre-compaction one
+		// next request uses compacted history
 		pool, p := scriptedPool(1, turnText("done"))
 		a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", SystemPrompt: "sys", Pool: pool,
 			Compactor: &droppingCompactor{}})
@@ -1526,8 +1482,7 @@ func TestDrain_Compactor(t *testing.T) {
 	})
 
 	t.Run("gate_matches_compactor", func(t *testing.T) {
-		// the predicate is the compactor's own gate: below the watermark no
-		// pass runs, at it one does
+		// compaction gate uses the compactor threshold
 		pool, _ := scriptedPool(1, turnText("done"))
 		c := &gateCompactor{}
 		a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", Pool: pool, Compactor: c, MaxContext: 8192})
@@ -1539,8 +1494,7 @@ func TestDrain_Compactor(t *testing.T) {
 	})
 }
 
-// gateCompactor answers ShouldCompact from the LayeredCompactor rule, so a
-// history below the watermark never asks for a pass.
+// gateCompactor applies the layered compaction threshold.
 type gateCompactor struct {
 	stubCompactor
 	asked bool
@@ -1563,10 +1517,7 @@ func TestDrain_NoBinding(t *testing.T) {
 	})
 }
 
-// TestReplaceHistoryWaitsForDrain pins the swap contract: ReplaceHistory
-// cancels an active drain and waits for it to return, since the kernel appends
-// the partial reply and its result fills only after a cancel. An earlier swap
-// would store them in the fresh history.
+// TestReplaceHistoryWaitsForDrain verifies cancellation and swap ordering.
 func TestReplaceHistoryWaitsForDrain(t *testing.T) {
 	t.Parallel()
 
@@ -1581,7 +1532,7 @@ func TestReplaceHistoryWaitsForDrain(t *testing.T) {
 			mu.Lock()
 			started = true
 			mu.Unlock()
-			<-ctx.Done() // the cancel lands while the handler is out
+			<-ctx.Done() // cancellation reaches the handler
 			mu.Lock()
 			sawCancel = true
 			mu.Unlock()
@@ -1599,13 +1550,11 @@ func TestReplaceHistoryWaitsForDrain(t *testing.T) {
 
 	a.ReplaceHistory([]Message{{Role: RoleUser, Content: "fresh"}})
 	mu.Lock()
-	assert.True(t, sawCancel) // the join held the swap open until the handler returned
+	assert.True(t, sawCancel) // swap waits for the handler
 	mu.Unlock()
 	require.ErrorIs(t, <-errCh, ErrDrainInterrupted)
 
-	// history equals the replacement: no assistant entry and no InterruptedText
-	// result survived the swap, so a chronicle extract past the pre-drain
-	// watermark records nothing from this drain
+	// replacement history contains no partial Drain output
 	snap := a.Snapshot()
 	require.Len(t, snap, 1)
 	assert.Equal(t, RoleUser, snap[0].Role)
@@ -1615,8 +1564,7 @@ func TestReplaceHistoryWaitsForDrain(t *testing.T) {
 func TestLoopToolNilSchema(t *testing.T) {
 	t.Parallel()
 
-	// a nil schema marshals as "null", which vendors reject: an MCP tool
-	// registered without an inputSchema renders the object default instead
+	// nil schema uses an object default
 	a := &OpenAIAgent{}
 	tool := a.loopTool(ToolDef{Name: "bare"})
 	assert.JSONEq(t, `{"type":"object"}`, string(tool.Parameters))
@@ -1635,13 +1583,12 @@ func TestCompactNilCompactorManual(t *testing.T) {
 	pool, _ := scriptedPool(1)
 	a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", Pool: pool, MaxContext: 4096})
 
-	// OccasionManual is the host's to fire; with no compactor wired it reports
-	// no change instead of dereferencing nil
+	// manual compaction without a compactor is a no-op
 	did, err := a.compact(t.Context(), loop.Transcript(nil), loop.OccasionManual)
 	require.NoError(t, err)
 	assert.False(t, did)
 
-	// the overflow fast path still truncates without a compactor
+	// overflow recovery works without a compactor
 	big := strings.Repeat("z", 1_500)
 	for range 4 {
 		a.history.Append(Message{
@@ -1656,8 +1603,7 @@ func TestCompactNilCompactorManual(t *testing.T) {
 	assert.True(t, did)
 }
 
-// incompleteTurn is a reply the provider blocked rather than finished: text and
-// a call streamed before the content filter's stop.
+// incompleteTurn scripts a partial reply ending in a content-filter stop.
 func incompleteTurn() llm.ScriptedTurn {
 	call := evCall("c1", "echo", `{}`)
 	events := append(evText("blocked"),
@@ -1672,9 +1618,7 @@ func incompleteTurn() llm.ScriptedTurn {
 func TestDrainRefusalEscalates(t *testing.T) {
 	t.Parallel()
 
-	// a content-filter refusal rides the kernel as EndError with
-	// loop.ErrIncomplete: the drain escalates like a failed call, matching the
-	// verdict chatResponse reaches for Complete
+	// refusal becomes a Drain error
 	pool, _ := scriptedPool(1, incompleteTurn())
 	var handlerCalls int32
 	a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", Pool: pool})
@@ -1691,7 +1635,7 @@ func TestDrainRefusalEscalates(t *testing.T) {
 	require.ErrorIs(t, err, loop.ErrIncomplete)
 	assert.Equal(t, escalationError, sum.EscalationReason)
 
-	// the partial reply persists and its calls were answered without running
+	// partial output is stored without running calls
 	snap := a.Snapshot()
 	require.Len(t, snap, 3)
 	assert.Equal(t, RoleUser, snap[0].Role)
@@ -1705,9 +1649,7 @@ func TestDrainRefusalEscalates(t *testing.T) {
 func TestDrainEmptyStopIsSilent(t *testing.T) {
 	t.Parallel()
 
-	// a clean stop with no content ends the turn successfully: an empty final
-	// reply on a Drain is a stop, not the failed call Complete reports. The two
-	// shapes stay pinned apart — a refusal errors, a bare stop just sits silent.
+	// empty clean stop is a silent Drain
 	pool, _ := scriptedPool(1, llm.ScriptedTurn{Events: []llm.Event{
 		{Type: llm.EventDone, StopReason: llm.StopEndTurn},
 	}})
@@ -1722,13 +1664,10 @@ func TestDrainEmptyStopIsSilent(t *testing.T) {
 func TestDrainHintedRateLimitWaits(t *testing.T) {
 	t.Parallel()
 
-	// a 429 carrying Retry-After still waits its hint in full: three hinted waits
-	// run inside one step and the fourth attempt lands. Waits record through the
-	// seam, no wall-clock.
+	// Retry-After hints are recorded without sleeping
 	p := &streamProvider{turns: append(failingTurns(drainStallRetries, rateLimitErr()),
 		billedTextTurn("ok", llm.Usage{Input: 5, Output: 3}))}
-	// Model is test-unique: the success turn feeds the shared calibration EMA,
-	// and this bucket must not skew other tests' estimates
+	// test model isolates calibration
 	a := NewOpenAIAgent(OpenAIAgentConfig{Model: t.Name(), Pool: NewClientPool(&loopClient{p, loopModel()}, 1)})
 	var waits []time.Duration
 	a.sleep = func(_ context.Context, d time.Duration) error {
@@ -1743,14 +1682,11 @@ func TestDrainHintedRateLimitWaits(t *testing.T) {
 	assert.Equal(t, int32(drainStallRetries+1), p.next.Load())
 	require.Len(t, waits, drainStallRetries) // one wait per failed attempt
 	for _, d := range waits {
-		assert.Equal(t, time.Second, d) // the hint wins over the ladder rung
+		assert.Equal(t, time.Second, d) // Retry-After overrides the rung
 	}
 }
 
-// TestDrainSendsNoReasoningDirective pins the wire bytes: a drain names no
-// reasoning level, so the request carries no directive at all and the backend's
-// own default depth applies. That includes compat models declaring an off
-// spelling ("none"), which the zero used to spell for every request.
+// TestDrainSendsNoReasoningDirective verifies no reasoning level is sent.
 func TestDrainSendsNoReasoningDirective(t *testing.T) {
 	t.Parallel()
 
@@ -1775,8 +1711,7 @@ func TestDrainSendsNoReasoningDirective(t *testing.T) {
 	assert.False(t, present, "drain requests must not carry reasoning_effort")
 }
 
-// rateLimitErr is a 429 the transport never spent: Retryable carries it to the
-// kernel's ladder, which honours the one-second hint.
+// rateLimitErr returns a retryable 429 with a one-second hint.
 func rateLimitErr() error {
 	return &llm.APIError{Status: 429, Message: "rate limited", Retryable: true, RetryAfter: time.Second}
 }
@@ -1784,12 +1719,7 @@ func rateLimitErr() error {
 func TestDrainStallRetriesThrice(t *testing.T) {
 	t.Parallel()
 
-	// with no per-request wall-clock cap, a dead upstream is bounded by the
-	// kernel ladder alone: a server that never writes headers ends each attempt
-	// at the header timeout, three waits at 30s, 60s and 2m (each rung may shrink
-	// by its 20% jitter) run between them, and the fourth failure ends the step
-	// EndError with the typed header-timeout error, which the Drain maps to a
-	// TimedOut turn boundary. Sleep is stubbed, so no wait sleeps in wall-clock.
+	// header timeouts end in TimedOut after stubbed retries
 	release := make(chan struct{})
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1800,7 +1730,7 @@ func TestDrainStallRetriesThrice(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	t.Cleanup(func() { close(release) }) // registered after Close, so it runs first
+	t.Cleanup(func() { close(release) }) // release before server Close
 
 	client, err := NewChatClient(srv.URL, "key", "test-model", 50*time.Millisecond, 0, false, nil)
 	require.NoError(t, err)
@@ -1816,13 +1746,12 @@ func TestDrainStallRetriesThrice(t *testing.T) {
 	}
 	a.Query("go")
 	sum, err := a.Drain(t.Context())
-	// the typed error maps to a TimedOut turn boundary: no error escapes the
-	// drain, the stall counters see a silent run
+	// header timeout becomes a silent turn boundary
 	require.NoError(t, err)
 	assert.True(t, sum.TimedOut)
 	assert.Equal(t, escalationSilent, sum.EscalationReason)
 	assert.Equal(t, int32(drainStallRetries+1), hits.Load())
-	// every attempt failed on the header timeout, never the deadline shape
+	// every attempt fails on header timeout
 	require.Len(t, attemptErrs, drainStallRetries+1)
 	for _, err := range attemptErrs {
 		require.ErrorIs(t, err, httputil.ErrHeaderTimeout)
@@ -1830,7 +1759,7 @@ func TestDrainStallRetriesThrice(t *testing.T) {
 		assert.Contains(t, err.Error(), "timeout awaiting response headers")
 	}
 	require.Len(t, waits, drainStallRetries)
-	// Base 30s doubling per rung; jitter may shrink a wait by its 0.2 fraction
+	// backoff doubles with bounded jitter
 	rungs := []time.Duration{rateLimitBase, 2 * rateLimitBase, 4 * rateLimitBase}
 	for i, d := range waits {
 		assert.GreaterOrEqual(t, d, time.Duration(float64(rungs[i])*(1-retryJitter)))
@@ -1841,14 +1770,12 @@ func TestDrainStallRetriesThrice(t *testing.T) {
 func TestDrainStampsOrigin(t *testing.T) {
 	t.Parallel()
 
-	// Complete and Drain both mark rebuilt history same-model through
-	// stampSameModel: an unstamped assistant turn would get foreign-endpoint
-	// handling in Prepare, degrading kept thinking and normalizing call ids
+	// rebuilt Drain history is stamped same-model
 	pool, p := scriptedPool(1, turnText("ok"))
 	a := NewOpenAIAgent(OpenAIAgentConfig{Model: "m", Pool: pool})
 	a.history.Append(Message{Role: RoleUser, Content: "first"})
 	a.history.Append(Message{Role: RoleAssistant, Content: "answer"})
-	// a drained reply is stamped the same way on the next request
+	// drained replies are stamped on the next request
 	a.history.Append(Message{Role: RoleAssistant, Content: "second", ToolCalls: []ToolCall{
 		{ID: "c1", Function: ToolFunction{Name: "echo", Arguments: `{}`}},
 	}})

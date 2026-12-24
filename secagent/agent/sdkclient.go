@@ -171,10 +171,10 @@ func modelConfigFor(format ChatFormat, model string, anthropicMaxTokens int) llm
 
 // sdkClient is a concurrency-safe ChatClient for one bound model.
 type sdkClient struct {
-	client *registry.Client
-	model llm.Model
-	modelID string          // fallback response model ID
-	dialect llm.Dialect     // response conversion dialect
+	client    *registry.Client
+	model     llm.Model
+	modelID   string                 // fallback response model ID
+	dialect   llm.Dialect            // response conversion dialect
 	onWarning func(registry.Warning) // nil disables warnings
 }
 

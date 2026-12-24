@@ -15,8 +15,8 @@ type transcript struct {
 	keepThink int
 	// dialect controls thinking-block conversion
 	dialect llm.Dialect
-	sys   Message
-	calls *turnAccumulator
+	sys     Message
+	calls   *turnAccumulator
 }
 
 // transcript returns a loop transcript for one Drain.
