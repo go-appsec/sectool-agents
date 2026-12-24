@@ -54,15 +54,3 @@ var HTTPClient = &http.Client{
 	Transport:     sharedHTTPTransport,
 	CheckRedirect: noFollowRedirects,
 }
-
-// NewHTTPClientWithTimeout returns a client with a per-request Timeout, sharing
-// the package Transport and redirect policy. Use only when integrating with a
-// third-party SDK that reads http.Client.Timeout (e.g. go-openai); other
-// callers should pass a deadline-bearing context to HTTPClient instead.
-func NewHTTPClientWithTimeout(d time.Duration) *http.Client {
-	return &http.Client{
-		Transport:     sharedHTTPTransport,
-		CheckRedirect: noFollowRedirects,
-		Timeout:       d,
-	}
-}

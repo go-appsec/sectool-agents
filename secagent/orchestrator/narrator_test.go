@@ -60,7 +60,7 @@ func (c *scriptedClient) CreateChatCompletion(ctx context.Context, req agent.Cha
 }
 
 func poolOf(c agent.ChatClient) *agent.ClientPool {
-	return agent.NewClientPoolWithClients([]agent.ChatClient{c})
+	return agent.NewClientPool(c, 1)
 }
 
 // structuredRespClient simulates a structured-format reasoning model that
@@ -574,7 +574,7 @@ func TestNarratorContent(t *testing.T) {
 					c := &structuredRespClient{reasoning: "Thinking... Matches constraints. Output matches.✅ Final: worker-1 scanned the admin OAuth client registration endpoint."}
 					return poolOf(c), &c.calls
 				},
-				summarizer: agent.NewReasoningHandler(agent.ReasoningFormatStructured),
+				summarizer: agent.NewReasoningHandler(),
 				wantContains: []string{
 					"orchestrator: worker-1 scanned the admin OAuth client registration endpoint.",
 				},
@@ -586,7 +586,7 @@ func TestNarratorContent(t *testing.T) {
 					c := &structuredRespClient{reasoning: "probing the admin OAuth client registration flow"}
 					return poolOf(c), &c.calls
 				},
-				summarizer: agent.NewReasoningHandler(agent.ReasoningFormatStructured),
+				summarizer: agent.NewReasoningHandler(),
 				wantContains: []string{
 					"orchestrator: …thinking:",
 					"admin OAuth client registration flow",
@@ -644,7 +644,7 @@ func TestNarratorAgentDispatch(t *testing.T) {
 		client := &scriptedClient{response: "current focus"}
 		l, path, buf := newCapturedLogger(t)
 
-		pool := agent.NewClientPoolWithClients([]agent.ChatClient{client})
+		pool := agent.NewClientPool(client, 1)
 		a1 := agent.NewOpenAIAgent(agent.OpenAIAgentConfig{Model: "m", Pool: pool, SystemPrompt: "sys"})
 		a2 := agent.NewOpenAIAgent(agent.OpenAIAgentConfig{Model: "m", Pool: pool, SystemPrompt: "sys"})
 		appendAssistantMessage(a1, "probing /admin endpoints")
@@ -686,7 +686,7 @@ func TestNarratorAgentDispatch(t *testing.T) {
 		client := &scriptedClient{response: "did stuff"}
 		l, _, buf := newCapturedLogger(t)
 
-		pool := agent.NewClientPoolWithClients([]agent.ChatClient{client})
+		pool := agent.NewClientPool(client, 1)
 		a1 := agent.NewOpenAIAgent(agent.OpenAIAgentConfig{Model: "m", Pool: pool, SystemPrompt: "sys"})
 		a2 := agent.NewOpenAIAgent(agent.OpenAIAgentConfig{Model: "m", Pool: pool, SystemPrompt: "sys"})
 		appendAssistantMessage(a1, "investigating cookie scope")
@@ -716,7 +716,7 @@ func TestNarratorAgentDispatch(t *testing.T) {
 		client := &scriptedClient{response: "status"}
 		l, _, _ := newCapturedLogger(t)
 
-		agentPool := agent.NewClientPoolWithClients([]agent.ChatClient{client})
+		agentPool := agent.NewClientPool(client, 1)
 		worker := agent.NewOpenAIAgent(agent.OpenAIAgentConfig{
 			Model: "worker-model-abliterated",
 			Pool:  agentPool,
@@ -802,7 +802,7 @@ func TestNarratorAgentNarrationFlow(t *testing.T) {
 	t.Run("includes_agent_history_in_prompt", func(t *testing.T) {
 		client := &scriptedClient{response: "ok"}
 		l, _, _ := newCapturedLogger(t)
-		pool := agent.NewClientPoolWithClients([]agent.ChatClient{client})
+		pool := agent.NewClientPool(client, 1)
 		a := agent.NewOpenAIAgent(agent.OpenAIAgentConfig{Model: "m", Pool: pool})
 		appendAssistantMessage(a, "investigating /admin endpoints")
 
@@ -831,7 +831,7 @@ func TestNarratorAgentNarrationFlow(t *testing.T) {
 	t.Run("second_call_includes_first_summary_and_only_new_activity", func(t *testing.T) {
 		client := &scriptedClient{response: "first summary line"}
 		l, _, buf := newCapturedLogger(t)
-		pool := agent.NewClientPoolWithClients([]agent.ChatClient{client})
+		pool := agent.NewClientPool(client, 1)
 		a := agent.NewOpenAIAgent(agent.OpenAIAgentConfig{Model: "m", Pool: pool})
 		appendAssistantMessage(a, "earlier work")
 
@@ -872,7 +872,7 @@ func TestNarratorAgentNarrationFlow(t *testing.T) {
 			agentResp: []string{"agent one", "agent two", "agent three", "agent four"},
 		}
 		l, _, _ := newCapturedLogger(t)
-		pool := agent.NewClientPoolWithClients([]agent.ChatClient{client})
+		pool := agent.NewClientPool(client, 1)
 		a := agent.NewOpenAIAgent(agent.OpenAIAgentConfig{Model: "m", Pool: pool})
 		n := NewNarrator(NarratorConfig{
 			Interval: time.Millisecond, Model: "m", Pool: pool, CallBudget: time.Second,

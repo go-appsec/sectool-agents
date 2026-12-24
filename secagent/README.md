@@ -123,7 +123,7 @@ bin/secagent \
 | `--max-iterations` | `30` | Hard cap on outer loop iterations |
 | `--max-workers` | `4` | Maximum parallel workers (capped at 5) |
 | `--autonomous-budget` | `8` | Turns per worker per iteration (1–20) |
-| `--turn-timeout` | `10m` | Per-turn (per chat-completion call) context timeout |
+| `--turn-timeout` | `10m` | First-byte timeout per model request |
 | `--per-tool-timeout` | `5m` | Per-tool-call context timeout |
 | `--max-parallel-tools` | `4` | Max concurrent in-flight tool calls per assistant response |
 | `--max-turns-per-agent` | `100` | Hard cap per Drain chain |
@@ -286,7 +286,7 @@ Each file has Title, Severity, Affected Endpoint, Description, Reproduction Step
 - **Phase substep caps**: `VerificationMaxSubsteps=6`; per-worker `decide_worker` drain capped at `decisionDrainMaxRounds=4`.
 - **Per-agent turn cap**: `--max-turns-per-agent` (default 100) bounds any single Drain chain.
 - **Stall detection**: configurable via `--stall-warn-after` / `--stall-stop-after`.
-- **Per-turn timeout**: `--turn-timeout` (default 10m) bounds each model call. `--per-tool-timeout` (default 5m) bounds each tool dispatch.
+- **Request timeout**: `--turn-timeout` (default 10m) bounds the first byte of each model request; a response that streams on is bounded by the idle timeout and the drain context instead. `--per-tool-timeout` (default 5m) bounds each tool dispatch.
 - **Max workers**: capped at 5 by `config.Parse`.
 - **Bash execution is opt-in**: agents have no shell access unless `--allow-bash` is set; when set, workers, recon, and the verifier get unrestricted command execution and directors delegate shell work to workers.
 - **Verification required**: findings are only filed after the verifier calls `file_finding` with non-empty `verification_notes`.

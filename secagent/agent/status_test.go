@@ -67,8 +67,7 @@ func TestSummarizeStatus(t *testing.T) {
 
 		_, err := a.SummarizeStatus(t.Context(), 0)
 		require.NoError(t, err)
-		require.Len(t, client.calls, 1)
-		assert.Empty(t, client.calls[0].Tools)
+		require.Len(t, client.calls, 1) // status requests have no tools
 	})
 
 	t.Run("skips_no_substance", func(t *testing.T) {
@@ -108,7 +107,6 @@ func TestSummarizeStatusVia(t *testing.T) {
 		assert.Empty(t, tail)
 		require.Len(t, override.calls, 1)
 		assert.Equal(t, 20000, override.calls[0].MaxTokens)
-		assert.Empty(t, override.calls[0].Tools)
 		assert.Equal(t, SummaryReasoningEffort, override.calls[0].ReasoningEffort)
 		assert.Equal(t, "agent-model", override.calls[0].Model)
 	})
@@ -147,7 +145,7 @@ func TestBuildStatusMessages(t *testing.T) {
 			{Role: RoleSystem, Content: "system prompt"},
 			{Role: RoleUser, Content: "assignment"},
 			{Role: RoleAssistant, Content: "<think>planning reproduction</think>running replay",
-				ToolCalls: []ToolCall{{ID: "c1", Type: "function", Function: ToolFunction{Name: "replay_send", Arguments: "{}"}}}},
+				ToolCalls: []ToolCall{{ID: "c1", Function: ToolFunction{Name: "replay_send", Arguments: "{}"}}}},
 			{Role: RoleTool, Content: "HTTP/1.1 200 OK\n..." + strings.Repeat("x", 4000), ToolCallID: "c1"},
 			{Role: RoleAssistant, Content: "<think>next step</think>checking response"},
 		}

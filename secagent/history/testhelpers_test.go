@@ -27,5 +27,5 @@ func (c *scriptedClient) CreateChatCompletion(_ context.Context, req agent.ChatR
 }
 
 func poolOf(c agent.ChatClient) *agent.ClientPool {
-	return agent.NewClientPoolWithClients([]agent.ChatClient{c})
+	return agent.NewClientPool(c, 1)
 }

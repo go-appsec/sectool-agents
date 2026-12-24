@@ -105,7 +105,7 @@ func NewNarrator(cfg NarratorConfig, log *Logger) *Narrator {
 		cfg.CallBudget = 300 * time.Second
 	}
 	if cfg.Summarizer == nil {
-		cfg.Summarizer = agent.NewReasoningHandler(agent.ReasoningFormatInline)
+		cfg.Summarizer = agent.NewReasoningHandler()
 	}
 	parent := cfg.Parent
 	if parent == nil {

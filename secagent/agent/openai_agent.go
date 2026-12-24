@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/rand"
 	"slices"
 	"strings"
 	"sync"
@@ -13,37 +12,29 @@ import (
 	"time"
 
 	"github.com/go-appsec/sectool-agents/secagent/util"
+	"github.com/jentfoo/ajent/llm"
+	"github.com/jentfoo/ajent/llm/httputil"
+	"github.com/jentfoo/ajent/llm/loop"
 )
 
 // OpenAIAgentConfig configures a single agent instance.
 type OpenAIAgentConfig struct {
-	Model             string
-	SystemPrompt      string
-	Pool              *ClientPool
-	MaxContext        int
-	TurnTimeout       time.Duration
-	PerToolTimeout    time.Duration // per-tool-call timeout; 0 disables.
-	MaxParallelTools  int           // bound on concurrent tool dispatch; <=1 runs serial.
-	DrainRetryMax     int           // retry cap for transient net/5xx errors
-	DrainRetryBackoff time.Duration // doubling base for transient retries
-	// RateLimitRetryBackoff is the first rung of the 429 backoff ladder; each
-	// retry doubles up to the final rung. Default 30s yields
-	// 30s -> 60s -> 2m -> 4m -> 8m -> 16m.
-	RateLimitRetryBackoff time.Duration
-	// RateLimitRetryMax is the number of 429 retry waits before propagating.
-	RateLimitRetryMax int
-	MaxTurnsPerAgent  int // hard cap on tool-dispatch rounds per Drain
+	Model            string
+	SystemPrompt     string
+	Pool             *ClientPool
+	MaxContext       int
+	PerToolTimeout   time.Duration // tool timeout, 0 defaults to 2m
+	MaxParallelTools int           // concurrent tool dispatch cap, <=1 is serial
+	MaxTurnsPerAgent int           // model round cap per Drain
 	// KeepThinkTurns is the count of recent assistant messages that retain
 	// <think> blocks on replay. 0 strips all. Inline handler only.
 	KeepThinkTurns int
 	// Reasoning is the format-specific reasoning handler. Nil defaults to
 	// the inline handler.
 	Reasoning ReasoningHandler
-	// OnHardTruncate fires once after sendWithRetry hard-truncates to
-	// recover from a context-overflow rejection (optional).
+	// OnHardTruncate fires after overflow recovery truncates history.
 	OnHardTruncate func(CompactionReport)
-	// OnContextOverflow fires once per sendWithRetry call when the model
-	// rejected the request as over-context (optional).
+	// OnContextOverflow fires when the model rejects a request for context length.
 	OnContextOverflow func()
 	// OnToolStart fires before a tool handler runs (optional).
 	OnToolStart func(name string, args json.RawMessage)
@@ -52,42 +43,38 @@ type OpenAIAgentConfig struct {
 	OnToolEnd func(name string, args json.RawMessage, elapsed time.Duration, isError, timedOut bool, errText string)
 	// OnMalformedCall is called when tool arg repair fails (optional).
 	OnMalformedCall func(name string, err error)
+	// OnStepNotes receives repaired call IDs and dropped unmatched results.
+	OnStepNotes func(notes []string)
 	// OnFuzzyToolMatch fires when a tool-name lookup miss was recovered via fuzzy fallback.
 	// received is the model-emitted name; resolved is the registered name that ran.
 	OnFuzzyToolMatch func(received, resolved string)
-	// OnRetryWaitClamped fires when an endpoint Retry-After hint exceeds the
-	// per-wait ceiling and is clamped (optional).
-	OnRetryWaitClamped func(requested, effective time.Duration)
-	// OnRequestStart fires before each chat-completion HTTP call (optional).
+	// OnRequestStart fires before each request. attempt includes retries.
 	OnRequestStart func(attempt int)
-	// OnRequestEnd fires after each chat-completion HTTP call (optional).
-	OnRequestEnd func(attempt int, elapsed time.Duration, tokensIn, tokensOut int, err error)
+	// OnRequestEnd receives each attempt's usage, stop reason, error, and elapsed time.
+	// Elapsed includes time waiting for a pool slot.
+	OnRequestEnd func(attempt int, elapsed time.Duration, tokensIn, tokensOut int, stop string, err error)
 	// FlowIDExtractor (optional) extracts flow IDs from inputs/results/text.
 	FlowIDExtractor func(sources ...any) []string
-	// Rand is the randomness source used by retry backoff jitter. nil uses the package default.
-	Rand *rand.Rand
-	// Compactor manages context compaction. Nil disables compaction.
-	// Returning ErrRetireOnPressure short-circuits Drain so the controller can retire and summarize.
+	// Compactor manages context compaction. Nil disables passes but not overflow recovery.
+	// ErrRetireOnPressure ends Drain so the controller can retire and summarize.
 	Compactor Compactor
 }
 
-// toolRegistry is the immutable snapshot of tool state swapped in by SetTools
-// and read lock-free during dispatch.
+// toolRegistry is an immutable tool snapshot read lock-free per step.
 type toolRegistry struct {
-	defs     []ToolDef
-	tools    []ChatTool
-	handlers map[string]ToolHandler
-	// canonHandlers/canonNames provide fallback lookup when a model emits a
-	// near-miss tool name (e.g. `mcp_sectool__proxy_poll` instead of
-	// `mcp__sectool__proxy_poll`). Keyed by canonicalToolName.
-	canonHandlers map[string]ToolHandler
-	canonNames    map[string]string
+	// defs keeps first-seen order and the last definition for each name
+	defs []ToolDef
+	// loopTools exposes deduplicated tools to the kernel
+	loopTools []loop.Tool
+	// handlers maps registered names to handlers. canonNames supports fuzzy fallback.
+	handlers   map[string]ToolHandler
+	canonNames map[string]string
 }
 
-// drainHandle wraps a Drain's cancel func so the registered handle can be
-// compared by identity when cleaning up under the mutex.
+// drainHandle identifies an active Drain and signals when its appends finish.
 type drainHandle struct {
 	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // OpenAIAgent implements Agent over an OpenAI-compatible endpoint.
@@ -97,60 +84,92 @@ type OpenAIAgent struct {
 	reg     atomic.Pointer[toolRegistry]
 	mu      sync.Mutex
 	drain   *drainHandle // cancel handle of the active Drain; nil when idle
+	// sleep overrides kernel retry backoff. Nil uses the default.
+	sleep func(ctx context.Context, d time.Duration) error
 }
 
+// ErrNoLoopProvider reports a Drain without a provider binding.
+var ErrNoLoopProvider = errors.New("pool client exposes no llm.Provider for Drain")
+
+// errCompactionFailed marks non-pressure compaction failures for silent escalation.
+var errCompactionFailed = errors.New("compaction failed")
+
 // buildRegistry derives the immutable lookup structures for defs.
-func buildRegistry(defs []ToolDef) *toolRegistry {
+func (a *OpenAIAgent) buildRegistry(defs []ToolDef) *toolRegistry {
 	reg := &toolRegistry{
-		defs:          slices.Clone(defs),
-		tools:         make([]ChatTool, 0, len(defs)),
-		handlers:      make(map[string]ToolHandler, len(defs)),
-		canonHandlers: make(map[string]ToolHandler, len(defs)),
-		canonNames:    make(map[string]string, len(defs)),
+		handlers:   make(map[string]ToolHandler, len(defs)),
+		canonNames: make(map[string]string, len(defs)),
 	}
+	defsByName := make(map[string]ToolDef, len(defs))
+	tools := make(map[string]loop.Tool, len(defs))
+	var order []string
 	for _, d := range defs {
-		reg.tools = append(reg.tools, ChatTool{
-			Type: "function",
-			Function: ChatToolSchema{
-				Name:        d.Name,
-				Description: d.Description,
-				Parameters:  d.Schema,
-			},
-		})
+		if _, seen := defsByName[d.Name]; !seen {
+			order = append(order, d.Name)
+		}
+		defsByName[d.Name] = d // last definition wins
 		if d.Handler == nil {
-			continue
+			continue // tool is unavailable
 		}
 		reg.handlers[d.Name] = d.Handler
+		tools[d.Name] = a.loopTool(d)
 		c := canonicalToolName(d.Name)
-		// First-write wins on canonical collisions: if two registered names canonicalize the same way,
-		// only the first is reachable via fuzzy fallback. Exact lookups still distinguish them.
-		if _, exists := reg.canonHandlers[c]; !exists {
-			reg.canonHandlers[c] = d.Handler
+		// first canonical name wins for fuzzy fallback
+		if _, exists := reg.canonNames[c]; !exists {
 			reg.canonNames[c] = d.Name
+		}
+	}
+	for _, name := range order {
+		reg.defs = append(reg.defs, defsByName[name])
+		if tool, ok := tools[name]; ok { // nil-handler tools have no loopTool
+			reg.loopTools = append(reg.loopTools, tool)
 		}
 	}
 	return reg
 }
 
-// NewOpenAIAgent constructs an agent and seeds history with system prompt.
+// loopTool maps a tool definition to the kernel.
+func (a *OpenAIAgent) loopTool(d ToolDef) loop.Tool {
+	// default object schema when none is provided
+	var params []byte
+	if d.Schema != nil {
+		params, _ = json.Marshal(d.Schema)
+	}
+	if len(params) == 0 {
+		params = []byte(`{"type":"object"}`)
+	}
+	return loop.Tool{
+		Name:        d.Name,
+		Description: d.Description,
+		Parameters:  params,
+		Parallel:    true,
+		Handler: func(ctx context.Context, call loop.Call) (loop.Result, error) {
+			args, _ := RepairToolArgs(string(call.Input))
+			return a.runTool(ctx, call, d.Handler, args), nil
+		},
+	}
+}
+
+// resolve returns the handler and registered name for name.
+func (r *toolRegistry) resolve(name string) (handler ToolHandler, resolved string, ok bool) {
+	if h, known := r.handlers[name]; known {
+		return h, name, true
+	}
+	c := canonicalToolName(name)
+	if registered, known := r.canonNames[c]; known {
+		return r.handlers[registered], registered, true
+	}
+	if matched := fuzzyContainsToolMatch(c, r.canonNames); matched != "" {
+		registered := r.canonNames[matched]
+		return r.handlers[registered], registered, true
+	}
+	return nil, "", false
+}
+
+// NewOpenAIAgent constructs an agent with the configured system prompt.
 func NewOpenAIAgent(cfg OpenAIAgentConfig) *OpenAIAgent {
 	if cfg.MaxContext <= 0 {
 		cfg.MaxContext = 32768
-	}
-	if cfg.TurnTimeout == 0 {
-		cfg.TurnTimeout = 300 * time.Second
-	}
-	if cfg.DrainRetryMax <= 0 {
-		cfg.DrainRetryMax = 2
-	}
-	if cfg.DrainRetryBackoff == 0 {
-		cfg.DrainRetryBackoff = 2 * time.Second
-	}
-	if cfg.RateLimitRetryBackoff == 0 {
-		cfg.RateLimitRetryBackoff = 30 * time.Second
-	}
-	if cfg.RateLimitRetryMax <= 0 {
-		cfg.RateLimitRetryMax = 6
 	}
 	if cfg.MaxTurnsPerAgent <= 0 {
 		cfg.MaxTurnsPerAgent = 100
@@ -162,7 +181,7 @@ func NewOpenAIAgent(cfg OpenAIAgentConfig) *OpenAIAgent {
 		cfg.MaxParallelTools = 4
 	}
 	if cfg.Reasoning == nil {
-		cfg.Reasoning = NewReasoningHandler(ReasoningFormatInline)
+		cfg.Reasoning = NewReasoningHandler()
 	}
 	a := &OpenAIAgent{
 		cfg: cfg,
@@ -170,7 +189,7 @@ func NewOpenAIAgent(cfg OpenAIAgentConfig) *OpenAIAgent {
 			return cfg.Reasoning.Replay(msgs, cfg.KeepThinkTurns)
 		}),
 	}
-	a.reg.Store(buildRegistry(nil))
+	a.reg.Store(a.buildRegistry(nil))
 	if cfg.SystemPrompt != "" {
 		a.history.Append(Message{Role: "system", Content: cfg.SystemPrompt})
 	}
@@ -178,9 +197,9 @@ func NewOpenAIAgent(cfg OpenAIAgentConfig) *OpenAIAgent {
 }
 
 // SetTools atomically replaces the tool registry. Safe to call during a
-// Drain; subsequent dispatches see the new tools.
+// Drain; the next step's request and dispatch see the new tools.
 func (a *OpenAIAgent) SetTools(defs []ToolDef) {
-	a.reg.Store(buildRegistry(defs))
+	a.reg.Store(a.buildRegistry(defs))
 }
 
 // Query appends a user message to history. Does not send.
@@ -257,17 +276,23 @@ func (a *OpenAIAgent) SnapshotSinceID(id uint64) []Message {
 	return a.cfg.Reasoning.ForSummary(tail)
 }
 
-// ReplaceHistory replaces the agent's working memory with msgs. If msgs[0]
-// is not a system message and the agent was constructed with a SystemPrompt,
-// the system message is re-prepended. Cancels any in-flight Drain and resets
-// iteration-boundary state. Tools and handlers are untouched.
+// ReplaceHistory installs msgs as working memory, preserving the system prompt.
+// It cancels and waits for any active Drain, then resets the iteration boundary.
+// Tools and handlers are unchanged.
 func (a *OpenAIAgent) ReplaceHistory(msgs []Message) {
+	for {
+		a.mu.Lock()
+		h := a.drain
+		a.drain = nil
+		a.mu.Unlock()
+		if h == nil {
+			break
+		}
+		h.cancel()
+		<-h.done // do not hold a.mu while waiting
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if h := a.drain; h != nil {
-		h.cancel()
-		a.drain = nil
-	}
 	if len(msgs) == 0 || msgs[0].Role != "system" {
 		if sys := a.cfg.SystemPrompt; sys != "" {
 			msgs = append([]Message{{Role: "system", Content: sys}}, msgs...)
@@ -302,301 +327,299 @@ func (a *OpenAIAgent) Drain(ctx context.Context) (TurnSummary, error) {
 	return a.DrainBounded(ctx, a.cfg.MaxTurnsPerAgent)
 }
 
-// DrainBounded runs the dispatch loop, capping tool-dispatch rounds at
-// maxRounds. A value <= 0 falls back to the configured MaxTurnsPerAgent.
+// DrainBounded runs a Drain capped at maxRounds dispatched tool rounds.
+// Values <=0 use MaxTurnsPerAgent. Calls left at the cap receive step-limit text.
 func (a *OpenAIAgent) DrainBounded(ctx context.Context, maxRounds int) (TurnSummary, error) {
 	if maxRounds <= 0 {
 		maxRounds = a.cfg.MaxTurnsPerAgent
 	}
-	// Register under the lock so Interrupt/ReplaceHistory either see the
-	// handle or observe a Drain that has not started yet.
+	provider, model, ok := a.cfg.Pool.Binding()
+	if !ok {
+		return TurnSummary{EscalationReason: escalationError}, ErrNoLoopProvider
+	}
+	// register so interruption sees this Drain or a later one
 	a.mu.Lock()
 	inner, cancel := context.WithCancel(ctx)
-	h := &drainHandle{cancel: cancel}
+	h := &drainHandle{cancel: cancel, done: make(chan struct{})}
 	a.drain = h
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
-		// Only clear when still registered; a stale drain must not drop a newer handle.
+		// clear only this Drain's handle
 		if a.drain == h {
 			a.drain = nil
 		}
 		a.mu.Unlock()
 		cancel()
+		close(h.done)
 	}()
 
-	summary := TurnSummary{}
-	extractFlow := a.cfg.FlowIDExtractor
+	acc := newTurnAccumulator(&a.cfg)
+	tr := a.transcript(acc, model.Caps.Dialect)
+	// the final step returns step-limit text without dispatching calls
+	sum, _ := loop.Run(inner, tr, a.loopOptions(acc, tr, provider, model, maxRounds+1))
+	acc.foldRunUsage(sum)
 
-	for round := 0; ; round++ {
-		if round >= maxRounds {
-			// hard cap on runaway tool_calls loop, report silent to penalize it
-			a.synthesizePendingToolStubs()
-			summary.TimedOut = true
-			summary.EscalationReason = escalationSilent
-			return summary, nil
+	summary := acc.summary()
+	switch {
+	case sum.EndBy == loop.EndError && isPressure(sum.Err):
+		// context pressure is a clean turn boundary
+		summary.EscalationReason = escalationContextExhausted
+		return summary, nil
+	case sum.EndBy == loop.EndError && errors.Is(sum.Err, errCompactionFailed):
+		// compaction failed without context pressure
+		summary.EscalationReason = escalationSilent
+		return summary, sum.Err
+	case sum.EndBy == loop.EndError && errors.Is(sum.Err, httputil.ErrHeaderTimeout) && ctx.Err() == nil:
+		// upstream header timeouts exhausted the send budget
+		summary.TimedOut = true
+		summary.EscalationReason = escalationSilent
+	case sum.EndBy == loop.EndCanceled && ctx.Err() == nil:
+		// interrupted by Interrupt or ReplaceHistory
+		return summary, ErrDrainInterrupted
+	case sum.EndBy == loop.EndCanceled:
+		// propagate caller cancellation
+		return summary, ctx.Err()
+	case sum.EndBy == loop.EndStepLimit:
+		// tool round cap reached
+		summary.TimedOut = true
+		summary.EscalationReason = escalationSilent
+	case sum.EndBy == loop.EndError:
+		summary.EscalationReason = escalationError
+		return summary, sum.Err
+	}
+	return summary, nil
+}
+
+// isPressure reports whether err ends a Drain as a clean turn boundary.
+func isPressure(err error) bool {
+	return errors.Is(err, ErrRetireOnPressure) || errors.Is(err, ErrContextExhausted)
+}
+
+// loopOptions builds kernel options for one Drain.
+func (a *OpenAIAgent) loopOptions(acc *turnAccumulator, tr transcript, provider llm.Provider,
+	model llm.Model, maxSteps int) loop.Options {
+	opts := loop.Options{
+		Provider: func(context.Context) (llm.Provider, llm.Model, error) {
+			return a.cfg.Pool.Provider(provider), model, nil
+		},
+		System:   tr.system(),
+		Tools:    func(context.Context) []loop.Tool { return a.reg.Load().loopTools },
+		MaxSteps: maxSteps,
+		// Drain retries, one transport attempt per request
+		Retries:        drainStallRetries,
+		RetryPolicy:    kernelRetryPolicy(),
+		MaxConcurrency: max(a.cfg.MaxParallelTools, 1), // <=0 maps to NumCPU in the kernel
+		Decorate:       a.decorate(model),
+		PlanBatch:      a.planBatch(acc),
+		OnStepEnd:      acc.onStep,
+		// request callbacks receive each attempt's outcome
+		OnAttemptStart: func(_ context.Context, s loop.AttemptStart) {
+			if a.cfg.OnRequestStart != nil {
+				a.cfg.OnRequestStart(s.N)
+			}
+		},
+		OnAttemptEnd: func(_ context.Context, s loop.AttemptEnd) {
+			if a.cfg.OnRequestEnd != nil {
+				a.cfg.OnRequestEnd(s.N, s.Elapsed, s.Usage.Prompt(), s.Usage.Output, s.StopRaw, s.Err)
+			}
+		},
+		// overflow recovery works without a compactor
+		Compact: a.compact,
+	}
+	if a.sleep != nil {
+		opts.Sleep = a.sleep
+	}
+	if a.cfg.Compactor == nil {
+		opts.ShouldCompact = neverCompact
+	} else {
+		opts.ShouldCompact = a.shouldCompact
+	}
+	return opts
+}
+
+// neverCompact disables compaction when no compactor is configured.
+func neverCompact(context.Context, loop.Transcript, loop.Occasion) bool { return false }
+
+// decorate marks rebuilt history as same-model and preserves replay-selected thinking.
+func (a *OpenAIAgent) decorate(model llm.Model) func(context.Context, *llm.Request) {
+	return func(_ context.Context, req *llm.Request) {
+		// stored messages need same-model origin
+		req.Messages = stampSameModel(req.Messages, model)
+		// Replay already selected the thinking to retain
+		req.Reasoning.Retain = llm.RetainAll
+	}
+}
+
+// shouldCompact checks the compactor's threshold over anchored history.
+func (a *OpenAIAgent) shouldCompact(_ context.Context, _ loop.Transcript, _ loop.Occasion) bool {
+	return a.cfg.Compactor.ShouldCompact(a.history)
+}
+
+// compact applies overflow recovery or the configured compactor.
+// The result reports whether history changed.
+func (a *OpenAIAgent) compact(ctx context.Context, _ loop.Transcript, o loop.Occasion) (bool, error) {
+	// manual passes require a compactor
+	if o != loop.OccasionOverflow && a.cfg.Compactor == nil {
+		return false, nil
+	}
+	if o == loop.OccasionOverflow {
+		return a.overflow(), nil
+	}
+	before := a.history.Generation()
+	err := a.cfg.Compactor.MaybeCompact(ctx, a.history)
+	if err != nil && !isPressure(err) {
+		err = fmt.Errorf("%w: %w", errCompactionFailed, err)
+	}
+	return a.history.Generation() != before, err
+}
+
+// overflow shrinks the context ceiling and truncates history for retry.
+// It reports whether enough history was dropped to retry.
+func (a *OpenAIAgent) overflow() bool {
+	if a.history.EstimateTokens() <= a.history.EffectiveMaxContext()/2 {
+		return false // do not truncate on a misclassified error
+	}
+	a.history.ShrinkEffectiveMaxOnRejection(a.history.EstimateTokens())
+	if a.cfg.OnContextOverflow != nil {
+		a.cfg.OnContextOverflow()
+	}
+	report := ForceHardTruncate(a.history, a.history.EffectiveMaxContext()/2, 2)
+	if a.cfg.OnHardTruncate != nil {
+		a.cfg.OnHardTruncate(report)
+	}
+	return report.DroppedTurns > 0
+}
+
+// planBatch prepares tool calls before dispatch. It repairs arguments, resolves
+// names, and plans answers for malformed calls and unknown tools.
+func (a *OpenAIAgent) planBatch(acc *turnAccumulator) func(context.Context, []loop.Call) (map[string]loop.Planned, error) {
+	return func(ctx context.Context, batch []loop.Call) (map[string]loop.Planned, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		if c := a.cfg.Compactor; c != nil {
-			if err := c.MaybeCompact(inner, a.history); err != nil {
-				if errors.Is(err, ErrRetireOnPressure) || errors.Is(err, ErrContextExhausted) {
-					// RetireOnPressure agents (currently: recon worker) hit the high-watermark and
-					// stop cleanly so the controller can retire and summarize the full chronicle.
-					// This is a successful end-of-work signal, not a failure. ErrContextExhausted
-					// means the protected tail alone exceeds the watermark; every later drain
-					// would fail identically, so escalate instead of silently retrying and let
-					// the orchestrator retire or recompose the agent. Both are turn boundaries,
-					// not failures: return nil error so the autonomous loop treats them like
-					// any other turn boundary.
-					summary.EscalationReason = escalationContextExhausted
-					return summary, nil
+		reg := a.reg.Load()
+		plan := make(map[string]loop.Planned, len(batch))
+		for _, c := range batch {
+			args, repairErr := RepairToolArgs(string(c.Input))
+			if repairErr != nil {
+				plan[c.ID] = loop.Planned{Handler: loop.Answer(a.repairAnswer(acc, c, repairErr))}
+				continue
+			}
+			_, resolved, known := reg.resolve(c.Name)
+			if !known {
+				plan[c.ID] = loop.Planned{Handler: loop.Answer(a.unknownAnswer(acc, c, args))}
+				continue
+			}
+			if resolved != c.Name && a.cfg.OnFuzzyToolMatch != nil {
+				a.cfg.OnFuzzyToolMatch(c.Name, resolved)
+			}
+			if json.Valid(c.Input) {
+				if resolved != c.Name {
+					plan[c.ID] = loop.Planned{Rename: resolved}
 				}
-				summary.EscalationReason = escalationSilent
-				return summary, err
+				continue // valid input uses the tool handler
 			}
-		}
-
-		resp, err := a.sendWithRetry(inner)
-		if errors.Is(err, context.DeadlineExceeded) {
-			a.synthesizePendingToolStubs()
-			if ctx.Err() != nil {
-				// an outer phase deadline fired, not the per-turn timeout;
-				// propagate so the caller doesn't feed the stall counters
-				return summary, err
+			p := loop.Planned{Args: args}
+			if resolved != c.Name {
+				p.Rename = resolved
 			}
-			summary.TimedOut = true
-			summary.EscalationReason = escalationSilent
-			return summary, nil
-		} else if errors.Is(err, context.Canceled) {
-			a.synthesizePendingToolStubs()
-			if ctx.Err() != nil {
-				return summary, ctx.Err()
-			}
-			// inner was cancelled by Interrupt/ReplaceHistory while the outer
-			// context is still alive; surface it as a distinct outcome
-			return summary, ErrDrainInterrupted
-		} else if err != nil {
-			summary.EscalationReason = escalationError
-			return summary, err
+			plan[c.ID] = p
 		}
-
-		if resp.Usage.PromptTokens > 0 {
-			a.history.SetPromptTokens(resp.Usage.PromptTokens)
-			summary.TokensIn = resp.Usage.PromptTokens
-		}
-		summary.TokensOut += resp.Usage.CompletionTokens
-
-		// reasoning handler decides storage shape (inline keeps <think> in
-		// Content; structured splits via ReasoningContent). observability uses stripped Content
-		storeContent, storeReasoning := a.cfg.Reasoning.Ingest(resp)
-		stripped := StripThinkBlocks(storeContent)
-		if len(resp.ToolCalls) == 0 {
-			a.history.Append(Message{
-				Role:             RoleAssistant,
-				Content:          storeContent,
-				ReasoningContent: storeReasoning,
-			})
-			summary.AssistantText += stripped
-			if extractFlow != nil {
-				for _, f := range extractFlow(stripped) {
-					summary.FlowIDs = appendUnique(summary.FlowIDs, f)
-				}
-			}
-			return summary, nil
-		}
-
-		a.history.Append(Message{
-			Role:             RoleAssistant,
-			Content:          storeContent,
-			ReasoningContent: storeReasoning,
-			ToolCalls:        resp.ToolCalls,
-		})
-		if stripped != "" {
-			summary.AssistantText += stripped
-		}
-		if extractFlow != nil {
-			for _, f := range extractFlow(stripped) {
-				summary.FlowIDs = appendUnique(summary.FlowIDs, f)
-			}
-		}
-
-		a.dispatchToolCalls(inner, resp.ToolCalls, &summary, extractFlow)
+		return plan, nil
 	}
 }
 
-// toolOutcome holds the result of a single tool dispatch so the collector
-// loop can append history + summary in the original tool_calls order.
-type toolOutcome struct {
-	rec     ToolCallRecord
-	histMsg Message
-	flowIDs []string
+// repairAnswer records and returns a malformed-call result.
+func (a *OpenAIAgent) repairAnswer(acc *turnAccumulator, c loop.Call, repairErr error) loop.Result {
+	if a.cfg.OnMalformedCall != nil {
+		a.cfg.OnMalformedCall(c.Name, repairErr)
+	}
+	errText := a.formatRepairError(c.Name, repairErr)
+	acc.plan(c.ID, plannedCall{
+		rec: ToolCallRecord{
+			Name:          c.Name,
+			InputSummary:  util.Truncate(string(c.Input), 240),
+			ResultSummary: util.Truncate(errText, 300),
+			IsError:       true,
+		},
+		msg: Message{
+			Role:          RoleTool,
+			Content:       errText,
+			ToolCallID:    c.ID,
+			ToolName:      c.Name,
+			Summary120:    Summarize120(errText),
+			IsError:       true,
+			IsRepairError: true,
+		},
+	})
+	return loop.Result{Content: llm.BlockList{llm.TextBlock{Text: errText}}, IsError: true}
 }
 
-// dispatchToolCalls runs handlers for calls and folds each outcome into history and summary in original order.
-func (a *OpenAIAgent) dispatchToolCalls(
-	inner context.Context,
-	calls []ToolCall,
-	summary *TurnSummary,
-	extractFlow func(...any) []string,
-) {
-	outcomes := make([]toolOutcome, len(calls))
-
-	// Phase 1: synchronous pre-flight (repair + flow-id extraction). Single-threaded so malformed
-	// outcomes land in slot order regardless of handler scheduling.
-	parsed := make([]json.RawMessage, len(calls))
-	ok := make([]bool, len(calls))
-	for i, tc := range calls {
-		args, repairErr := RepairToolArgs(tc.Function.Arguments)
-		if repairErr != nil {
-			if a.cfg.OnMalformedCall != nil {
-				a.cfg.OnMalformedCall(tc.Function.Name, repairErr)
-			}
-			rec := ToolCallRecord{Name: tc.Function.Name, IsError: true}
-			rec.InputSummary = util.Truncate(tc.Function.Arguments, 240)
-			errText := a.formatRepairError(tc.Function.Name, repairErr)
-			rec.ResultSummary = util.Truncate(errText, 300)
-			outcomes[i] = toolOutcome{
-				rec: rec,
-				histMsg: Message{
-					Role:          RoleTool,
-					Content:       errText,
-					ToolCallID:    tc.ID,
-					ToolName:      tc.Function.Name,
-					Summary120:    Summarize120(errText),
-					IsError:       true,
-					IsRepairError: true,
-				},
-			}
-			continue
-		}
-		parsed[i] = args
-		ok[i] = true
-		if extractFlow != nil {
-			var anyArgs any
-			_ = json.Unmarshal(args, &anyArgs)
-			outcomes[i].flowIDs = extractFlow(anyArgs)
-		}
-	}
-
-	// Phase 2: concurrent handler execution, bounded
-	concurrency := a.cfg.MaxParallelTools
-	if concurrency < 1 {
-		concurrency = 1
-	}
-	sem := make(chan struct{}, concurrency)
-	var wg sync.WaitGroup
-	for i, tc := range calls {
-		if !ok[i] {
-			continue
-		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(i int, tc ToolCall, args json.RawMessage) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			outcomes[i] = a.runSingleTool(inner, tc, args, outcomes[i].flowIDs, extractFlow)
-		}(i, tc, parsed[i])
-	}
-	wg.Wait()
-
-	// Phase 3: serial fold, append to history and summary in tool_calls order
-	for _, o := range outcomes {
-		summary.ToolCalls = append(summary.ToolCalls, o.rec)
-		for _, f := range o.flowIDs {
-			summary.FlowIDs = appendUnique(summary.FlowIDs, f)
-		}
-		a.history.Append(o.histMsg)
-	}
-}
-
-// runSingleTool invokes one handler with the per-tool timeout and
-// start/end callbacks, returning a self-contained outcome.
-func (a *OpenAIAgent) runSingleTool(inner context.Context, tc ToolCall,
-	args json.RawMessage, flowIDs []string, extractFlow func(...any) []string) toolOutcome {
-	reg := a.reg.Load()
-	rec := ToolCallRecord{Name: tc.Function.Name, RawInput: args}
-	rec.InputSummary = util.Truncate(string(args), 240)
-
+// unknownAnswer records and returns an unknown-tool result.
+func (a *OpenAIAgent) unknownAnswer(acc *turnAccumulator, c loop.Call, args json.RawMessage) loop.Result {
 	if a.cfg.OnToolStart != nil {
-		a.cfg.OnToolStart(tc.Function.Name, args)
+		a.cfg.OnToolStart(c.Name, args)
 	}
+	result := ToolResult{Text: fmt.Sprintf("ERROR: unknown tool %q", c.Name), IsError: true}
+	if a.cfg.OnToolEnd != nil {
+		a.cfg.OnToolEnd(c.Name, args, 0, true, false, util.Truncate(result.Text, 240))
+	}
+	acc.plan(c.ID, plannedCall{
+		rec: ToolCallRecord{
+			Name:          c.Name,
+			InputSummary:  util.Truncate(string(args), 240),
+			RawInput:      args,
+			ResultSummary: util.Truncate(result.Text, 300),
+			IsError:       true,
+		},
+		msg: Message{
+			Role:       RoleTool,
+			Content:    result.Text,
+			ToolCallID: c.ID,
+			ToolName:   c.Name,
+			Summary120: Summarize120(result.Text),
+			IsError:    true,
+		},
+		flowIDs: acc.callFlows(c, args, result.Text),
+	})
+	return loop.Result{Content: llm.BlockList{llm.TextBlock{Text: result.Text}}, IsError: true}
+}
 
-	handler, known := reg.handlers[tc.Function.Name]
-	if !known {
-		// Fuzzy-fallback: lower + collapse runs of '_' so the most common model typos still route to the real handler.
-		// We do NOT rewrite tc.Function.Name in history: the assistant message records what the model emitted.
-		// TODO - is this correct or will this result in agents being more likely to repeat failures
-		c := canonicalToolName(tc.Function.Name)
-		if h, ok := reg.canonHandlers[c]; ok {
-			handler = h
-			known = true
-			if a.cfg.OnFuzzyToolMatch != nil {
-				a.cfg.OnFuzzyToolMatch(tc.Function.Name, reg.canonNames[c])
-			}
-		} else if matched := fuzzyContainsToolMatch(c, reg.canonNames); matched != "" {
-			// Word-bounded contains-match resolves prefix-overgeneralization . Only fires when exactly one
-			// registered name is a unique word-bounded substring; ambiguous cases fall through to "unknown tool".
-			handler = reg.canonHandlers[matched]
-			known = true
-			if a.cfg.OnFuzzyToolMatch != nil {
-				a.cfg.OnFuzzyToolMatch(tc.Function.Name, reg.canonNames[matched])
-			}
-		}
+// runTool runs a handler with callbacks, timeout, and error formatting.
+func (a *OpenAIAgent) runTool(ctx context.Context, call loop.Call, handler ToolHandler, args json.RawMessage) loop.Result {
+	if a.cfg.OnToolStart != nil {
+		a.cfg.OnToolStart(call.Name, args)
 	}
-	var result ToolResult
-	var timedOut bool
 	start := time.Now()
-	if !known {
+	tctx, cancel := context.WithTimeout(ctx, a.cfg.PerToolTimeout)
+	result := handler(tctx, args)
+	cancel()
+	var timedOut bool
+	if errors.Is(tctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+		// replace partial output with a timeout error
+		timedOut = true
 		result = ToolResult{
-			Text:    fmt.Sprintf("ERROR: unknown tool %q", tc.Function.Name),
+			Text:    fmt.Sprintf("ERROR: tool %q timed out after %s", call.Name, a.cfg.PerToolTimeout),
 			IsError: true,
 		}
-	} else {
-		tctx, cancel := context.WithTimeout(inner, a.cfg.PerToolTimeout)
-		result = handler(tctx, args)
-		cancel()
-		if errors.Is(tctx.Err(), context.DeadlineExceeded) && inner.Err() == nil {
-			// Tool exceeded its own budget; rewrite result so the model sees a
-			// structured error rather than whatever partial output it produced.
-			timedOut = true
-			result = ToolResult{
-				Text: fmt.Sprintf(
-					"ERROR: tool %q timed out after %s",
-					tc.Function.Name, a.cfg.PerToolTimeout,
-				),
-				IsError: true,
-			}
-		}
 	}
-	elapsed := time.Since(start)
-
-	rec.IsError = result.IsError
-	rec.ResultSummary = util.Truncate(result.Text, 300)
 	if a.cfg.OnToolEnd != nil {
 		var errText string
 		if result.IsError {
 			errText = util.Truncate(result.Text, 240)
 		}
-		a.cfg.OnToolEnd(tc.Function.Name, args, elapsed, result.IsError, timedOut, errText)
+		a.cfg.OnToolEnd(call.Name, args, time.Since(start), result.IsError, timedOut, errText)
 	}
-	if extractFlow != nil {
-		flowIDs = append(flowIDs, extractFlow(result.Text)...)
+	return loop.Result{Content: llm.BlockList{llm.TextBlock{Text: errorPrefixed(result)}}, IsError: result.IsError}
+}
+
+// errorPrefixed returns the result text as the model sees it.
+func errorPrefixed(r ToolResult) string {
+	if r.IsError && !strings.HasPrefix(r.Text, "ERROR:") {
+		return "ERROR: " + r.Text
 	}
-	content := result.Text
-	if result.IsError && !strings.HasPrefix(result.Text, "ERROR:") {
-		content = "ERROR: " + result.Text
-	}
-	return toolOutcome{
-		rec: rec,
-		histMsg: Message{
-			Role:       RoleTool,
-			Content:    content,
-			ToolCallID: tc.ID,
-			ToolName:   tc.Function.Name,
-			Summary120: Summarize120(result.Text),
-			IsError:    result.IsError,
-		},
-		flowIDs: flowIDs,
-	}
+	return r.Text
 }
 
 // maxRepairSchemaBytes caps the tool schema embedded in repair errors.
@@ -627,180 +650,137 @@ func (a *OpenAIAgent) formatRepairError(toolName string, repairErr error) string
 	)
 }
 
-// sendWithRetry dispatches one chat-completion request and applies the retry policy from Classify and BackoffFor.
-func (a *OpenAIAgent) sendWithRetry(ctx context.Context) (ChatResponse, error) {
-	tools := a.reg.Load().tools
-
-	msgs := a.buildChatMessages()
-	a.history.RecordWireEstimate(rawChatMessagesTokens(msgs))
-	var hardTruncated bool
-	var retries int
-
-	// backoff sleeps draw from a fixed budget so a hostile Retry-After
-	// cannot pin the turn indefinitely; the rate-limit ladder buys extra
-	// budget on top of the per-turn timeout
-	waitCtx, cancelWait := context.WithTimeout(ctx,
-		a.cfg.TurnTimeout+ladderBudget(a.cfg.RateLimitRetryBackoff, a.cfg.RateLimitRetryMax))
-	defer cancelWait()
-
-	for attempt := 0; ; attempt++ {
-		resp, err := a.dispatchChatRequest(ctx, attempt, msgs, tools)
-		if err == nil {
-			return resp, nil
-		}
-		cat, retryAfter := Classify(err)
-		switch cat {
-		case ErrDeadline, ErrOther, ErrModelError:
-			return ChatResponse{}, err
-
-		case ErrContextOverflow:
-			// once-per-call fast-path: shrink ceiling, force-truncate, retry without debiting the retry budget
-			if hardTruncated {
-				return ChatResponse{}, err
-			}
-			// skip the destructive fast-path unless the estimate is plausibly
-			// over-context, a misclassified error must not erase working memory
-			if a.history.EstimateTokens() <= a.history.EffectiveMaxContext()/2 {
-				return ChatResponse{}, err
-			}
-			hardTruncated = true
-			a.history.ShrinkEffectiveMaxOnRejection(a.history.EstimateTokens())
-			if a.cfg.OnContextOverflow != nil {
-				a.cfg.OnContextOverflow()
-			}
-			target := a.history.EffectiveMaxContext() / 2
-			report := ForceHardTruncate(a.history, target, 2)
-			if a.cfg.OnHardTruncate != nil {
-				a.cfg.OnHardTruncate(report)
-			}
-			if report.DroppedTurns == 0 {
-				return ChatResponse{}, err
-			}
-			msgs = a.buildChatMessages()
-			a.history.RecordWireEstimate(rawChatMessagesTokens(msgs))
-			continue
-
-		case ErrRateLimit, ErrTransientNet:
-			base, capWait, maxRetries := a.cfg.DrainRetryBackoff, transientBackoffCap, a.cfg.DrainRetryMax
-			maxWait := a.cfg.TurnTimeout
-			if cat == ErrRateLimit {
-				base = a.cfg.RateLimitRetryBackoff
-				maxRetries = a.cfg.RateLimitRetryMax
-				capWait = ladderCap(base, maxRetries)
-				// the final rung must survive the clamp
-				if capWait > maxWait {
-					maxWait = capWait
-				}
-			}
-			if retries >= maxRetries {
-				return ChatResponse{}, err
-			}
-			wait := BackoffFor(cat, retries, retryAfter, base, capWait, maxWait, a.cfg.Rand)
-			if retryAfter > wait && a.cfg.OnRetryWaitClamped != nil {
-				a.cfg.OnRetryWaitClamped(retryAfter, wait)
-			}
-			if err := sleepCtx(waitCtx, wait); err != nil {
-				return ChatResponse{}, err
-			}
-			retries++
-			continue
-		}
-	}
+// plannedCall holds a planned result's summary and history entry.
+type plannedCall struct {
+	rec     ToolCallRecord
+	msg     Message
+	flowIDs []string
 }
 
-// sleepCtx sleeps for d, returning ctx.Err() if ctx cancels first. d <= 0 is a no-op.
-func sleepCtx(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
+// turnAccumulator collects step results into a TurnSummary.
+type turnAccumulator struct {
+	cfg     *OpenAIAgentConfig
+	extract func(...any) []string
+
+	assistant string
+	toolCalls []ToolCallRecord
+	flowIDs   []string
+	tokensIn  int
+	tokensOut int
+	// planned answers by call ID for the current step
+	planned map[string]plannedCall
+}
+
+// newTurnAccumulator returns the fold for one Drain.
+func newTurnAccumulator(cfg *OpenAIAgentConfig) *turnAccumulator {
+	return &turnAccumulator{cfg: cfg, extract: cfg.FlowIDExtractor}
+}
+
+// plan records a planned answer's entry for its results turn and fold.
+func (acc *turnAccumulator) plan(callID string, c plannedCall) {
+	if acc.planned == nil {
+		acc.planned = make(map[string]plannedCall)
+	}
+	acc.planned[callID] = c
+}
+
+// plannedMessage returns the history entry planned for callID, if any.
+func (acc *turnAccumulator) plannedMessage(callID string) (Message, bool) {
+	c, ok := acc.planned[callID]
+	return c.msg, ok
+}
+
+// callFlows extracts flow IDs from arguments and result text.
+func (acc *turnAccumulator) callFlows(c loop.Call, args json.RawMessage, resultText string) []string {
+	if acc.extract == nil {
 		return nil
 	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
+	var out []string
+	if c.ID != "" {
+		var decoded any
+		_ = json.Unmarshal(args, &decoded)
+		out = acc.extractFlows(out, decoded)
 	}
+	return acc.extractFlows(out, resultText)
 }
 
-// dispatchChatRequest sends one chat completion using a pooled client.
-func (a *OpenAIAgent) dispatchChatRequest(ctx context.Context, attempt int,
-	msgs []ChatMessage, tools []ChatTool) (ChatResponse, error) {
-	client, err := a.cfg.Pool.Acquire(ctx)
-	if err != nil {
-		return ChatResponse{}, err
-	}
-	defer a.cfg.Pool.Release(client)
-
-	callCtx, cancel := context.WithTimeout(ctx, a.cfg.TurnTimeout)
-	defer cancel()
-
-	if a.cfg.OnRequestStart != nil {
-		a.cfg.OnRequestStart(attempt)
-	}
-	start := time.Now()
-	resp, err := client.CreateChatCompletion(callCtx, ChatRequest{
-		Model:    a.cfg.Model,
-		Messages: msgs,
-		Tools:    tools,
-	})
-	if a.cfg.OnRequestEnd != nil {
-		a.cfg.OnRequestEnd(attempt, time.Since(start), resp.Usage.PromptTokens, resp.Usage.CompletionTokens, err)
-	}
-	return resp, err
-}
-
-// buildChatMessages returns the next request's chat messages.
-func (a *OpenAIAgent) buildChatMessages() []ChatMessage {
-	snap := a.cfg.Reasoning.Replay(a.history.Snapshot(), a.cfg.KeepThinkTurns)
-	out := make([]ChatMessage, 0, len(snap))
-	for _, m := range snap {
-		out = append(out, ChatMessage{
-			Role:             m.Role,
-			Content:          m.Content,
-			ReasoningContent: m.ReasoningContent,
-			ToolCalls:        m.ToolCalls,
-			ToolCallID:       m.ToolCallID,
-		})
+// extractFlows runs the extractor over source, appending the ids out lacks.
+func (acc *turnAccumulator) extractFlows(out []string, source any) []string {
+	for _, f := range acc.extract(source) {
+		out = appendUnique(out, f)
 	}
 	return out
 }
 
-// synthesizePendingToolStubs appends placeholder tool-result messages for
-// any assistant.tool_calls missing a paired result at the tail of history.
-func (a *OpenAIAgent) synthesizePendingToolStubs() {
-	msgs := a.history.Snapshot()
-	if len(msgs) == 0 {
-		return
+// addFlows folds ids into the summary's flow ids.
+func (acc *turnAccumulator) addFlows(flows []string) {
+	for _, f := range flows {
+		acc.flowIDs = appendUnique(acc.flowIDs, f)
 	}
-	// Find the last assistant.tool_calls and count paired tool results
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role != RoleAssistant || len(msgs[i].ToolCalls) == 0 {
-			continue
+}
+
+// onStep folds one settled step into the accumulator.
+func (acc *turnAccumulator) onStep(_ context.Context, s loop.StepResult) {
+	if len(s.Notes) > 0 && acc.cfg.OnStepNotes != nil {
+		acc.cfg.OnStepNotes(s.Notes)
+	}
+	text := StripThinkBlocks(s.Assistant.Text())
+	// missing usage preserves the last prompt count
+	if p := s.Usage.Prompt(); p > 0 {
+		acc.tokensIn = p
+		// calibrate on message counts only
+		predicted, reported := stepTokenPair(s.Request, p)
+		ObservePromptTokens(acc.cfg.Model, reported, predicted)
+	}
+	acc.tokensOut += s.Usage.Output
+	if text != "" {
+		acc.assistant += text
+	}
+	if acc.extract != nil {
+		acc.addFlows(acc.extract(text))
+	}
+
+	calls := make(map[string]loop.Call, len(s.Calls))
+	for _, c := range s.Calls {
+		calls[c.ID] = c
+	}
+	for _, r := range s.Results {
+		c, planned := acc.planned[r.CallID]
+		rec, flows := c.rec, c.flowIDs
+		if !planned {
+			rec, flows = acc.resultRecord(calls[r.CallID], r)
 		}
-		paired := map[string]bool{}
-		for j := i + 1; j < len(msgs); j++ {
-			if msgs[j].Role == RoleTool {
-				paired[msgs[j].ToolCallID] = true
-			}
-		}
-		var stubs int
-		for _, tc := range msgs[i].ToolCalls {
-			if !paired[tc.ID] {
-				msgs = append(msgs, Message{
-					Role:       RoleTool,
-					Content:    "(interrupted before tool could run)",
-					ToolCallID: tc.ID,
-					ToolName:   tc.Function.Name,
-					Summary120: "(interrupted before tool could run)",
-				})
-				stubs++
-			}
-		}
-		if stubs > 0 {
-			a.history.ReplaceAll(msgs)
-		}
-		return
+		acc.toolCalls = append(acc.toolCalls, rec)
+		acc.addFlows(flows)
+	}
+	clear(acc.planned)
+}
+
+// resultRecord builds the record for a result nothing was planned for.
+func (acc *turnAccumulator) resultRecord(c loop.Call, r llm.ToolResultBlock) (ToolCallRecord, []string) {
+	text := llm.BlocksText(r.Content)
+	rec := ToolCallRecord{Name: r.ToolName, ResultSummary: util.Truncate(text, 300), IsError: r.IsError}
+	if c.ID != "" {
+		args, _ := RepairToolArgs(string(c.Input))
+		rec.RawInput = args
+		rec.InputSummary = util.Truncate(string(args), 240)
+	}
+	return rec, acc.callFlows(c, rec.RawInput, text)
+}
+
+// foldRunUsage adds output from retries and steps without OnStepEnd.
+func (acc *turnAccumulator) foldRunUsage(sum loop.TurnSummary) {
+	acc.tokensOut += sum.RetryUsage.Output + sum.Unlanded.Output
+}
+
+// summary returns the fold as the Drain's TurnSummary.
+func (acc *turnAccumulator) summary() TurnSummary {
+	return TurnSummary{
+		AssistantText: acc.assistant,
+		ToolCalls:     slices.Clone(acc.toolCalls),
+		FlowIDs:       slices.Clone(acc.flowIDs),
+		TokensIn:      acc.tokensIn,
+		TokensOut:     acc.tokensOut,
 	}
 }
 

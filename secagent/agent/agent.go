@@ -51,8 +51,7 @@ type ToolResult struct {
 	IsError bool
 }
 
-// ToolDef declares a tool available to an agent. A nil Handler routes the
-// call through MCP; a non-nil Handler runs in process.
+// ToolDef declares a tool available to an agent. A nil Handler makes it unavailable.
 type ToolDef struct {
 	Name        string
 	Description string
@@ -105,7 +104,8 @@ type Agent interface {
 	EffectiveContextUsage() (tokens, max int)
 	// ReplaceHistory installs msgs as the agent's working memory. The system
 	// prompt is preserved (re-prepended if msgs[0] is not a system message).
-	// Cancels any in-flight Drain and resets iteration-boundary state.
+	// ReplaceHistory installs msgs as working memory, preserves the system prompt,
+	// and resets the iteration boundary. It cancels and waits for any active Drain.
 	ReplaceHistory(msgs []Message)
 	// Snapshot returns a shallow copy of the agent's message history.
 	Snapshot() []Message

@@ -57,13 +57,23 @@ func (c *LayeredCompactor) currentOpts() CompactorOptions {
 	return c.opts
 }
 
+// highWatermark returns defaulted options and h's compaction trigger.
+func (c *LayeredCompactor) highWatermark(h *agent.History) (CompactorOptions, int) {
+	opts := c.currentOpts()
+	agent.ApplyCompactionDefaults(&opts.Compaction)
+	return opts, int(float64(h.EffectiveMaxContext()) * opts.Compaction.HighWatermark)
+}
+
+// ShouldCompact reports whether h's estimate meets or exceeds the high watermark.
+func (c *LayeredCompactor) ShouldCompact(h *agent.History) bool {
+	_, high := c.highWatermark(h)
+	return h.EstimateTokens() >= high
+}
+
 // MaybeCompact runs layered compaction when h crosses the high watermark.
 // Returns agent.ErrRetireOnPressure when RetireOnPressure is set.
 func (c *LayeredCompactor) MaybeCompact(ctx context.Context, h *agent.History) error {
-	opts := c.currentOpts()
-	agent.ApplyCompactionDefaults(&opts.Compaction)
-	maxCtx := h.EffectiveMaxContext()
-	high := int(float64(maxCtx) * opts.Compaction.HighWatermark)
+	opts, high := c.highWatermark(h)
 	if h.EstimateTokens() < high {
 		return nil
 	}
@@ -71,7 +81,7 @@ func (c *LayeredCompactor) MaybeCompact(ctx context.Context, h *agent.History) e
 		return agent.ErrRetireOnPressure
 	}
 
-	recoveryGoal := int(float64(maxCtx) * opts.Compaction.RecoveryThreshold)
+	recoveryGoal := int(float64(h.EffectiveMaxContext()) * opts.Compaction.RecoveryThreshold)
 	startTokens := h.EstimateTokens()
 	aux := newAuxBudget(opts.AuxCallBudget)
 

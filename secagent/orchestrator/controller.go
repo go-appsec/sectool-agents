@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/go-analyze/bulk"
-	"golang.org/x/sync/errgroup"
+	"github.com/jentfoo/ajent/llm/registry"
 
 	"github.com/go-appsec/sectool-agents/secagent/agent"
 	"github.com/go-appsec/sectool-agents/secagent/config"
@@ -57,8 +57,15 @@ func (f *OpenAIFactory) malformedCallback(model string) func(name string, err er
 	return func(name string, err error) { f.Malformed.Observe(model, name, err) }
 }
 
+// stepNotesCallback logs step diagnostics for role.
+func (f *OpenAIFactory) stepNotesCallback(role string) func([]string) {
+	return func(notes []string) {
+		f.Log.Log("agent", "step-notes", map[string]any{"role": role, "notes": notes})
+	}
+}
+
 // requestCallbacks returns start/end hooks that log each chat-completion call tagged with role.
-func (f *OpenAIFactory) requestCallbacks(role string) (func(int), func(int, time.Duration, int, int, error)) {
+func (f *OpenAIFactory) requestCallbacks(role string) (func(int), func(int, time.Duration, int, int, string, error)) {
 	start := func(attempt int) {
 		fields := map[string]any{"role": role}
 		if attempt > 0 {
@@ -66,7 +73,7 @@ func (f *OpenAIFactory) requestCallbacks(role string) (func(int), func(int, time
 		}
 		f.Log.Log("agent", "request", fields)
 	}
-	end := func(attempt int, elapsed time.Duration, tokensIn, tokensOut int, err error) {
+	end := func(attempt int, elapsed time.Duration, tokensIn, tokensOut int, stop string, err error) {
 		fields := map[string]any{
 			"role":       role,
 			"elapsed":    elapsed.Round(time.Millisecond).String(),
@@ -75,6 +82,10 @@ func (f *OpenAIFactory) requestCallbacks(role string) (func(int), func(int, time
 		}
 		if attempt > 0 {
 			fields["attempt"] = attempt
+		}
+		if stop != "" {
+			// preserve the provider's stop spelling
+			fields["stop_raw"] = stop
 		}
 		msg := "response"
 		if err != nil {
@@ -141,18 +152,6 @@ func (f *OpenAIFactory) callbackErrorCallback(role string) func(error) {
 	}
 }
 
-// retryClampCallback returns a hook that logs Retry-After hints clamped to
-// the per-wait ceiling.
-func (f *OpenAIFactory) retryClampCallback(role string) func(requested, effective time.Duration) {
-	return func(requested, effective time.Duration) {
-		f.Log.Log("agent", "retry-wait-clamped", map[string]any{
-			"role":      role,
-			"requested": requested.String(),
-			"wait":      effective.String(),
-		})
-	}
-}
-
 // compactCallback returns a hook that logs compaction events for role.
 func (f *OpenAIFactory) compactCallback(role string) func(agent.CompactionReport) {
 	return func(r agent.CompactionReport) {
@@ -198,26 +197,25 @@ func (f *OpenAIFactory) buildAgent(
 		compactorOpts.OnDistillResults = history.DistillCallback(f.Summarizer)
 	}
 	cfg := agent.OpenAIAgentConfig{
-		Model:              model,
-		SystemPrompt:       systemPrompt,
-		Pool:               pool,
-		MaxContext:         maxContext,
-		TurnTimeout:        f.Cfg.TurnTimeout,
-		PerToolTimeout:     f.Cfg.PerToolTimeout,
-		MaxParallelTools:   f.Cfg.MaxParallelTools,
-		MaxTurnsPerAgent:   f.Cfg.MaxTurnsPerAgent,
-		KeepThinkTurns:     f.Cfg.EffectiveKeepThinkTurns(maxContext),
-		Reasoning:          reasoning,
-		OnMalformedCall:    f.malformedCallback(model),
-		OnRequestStart:     onReqStart,
-		OnRequestEnd:       onReqEnd,
-		OnToolStart:        onToolStart,
-		OnToolEnd:          onToolEnd,
-		OnFuzzyToolMatch:   f.fuzzyToolMatchCallback(role),
-		OnRetryWaitClamped: f.retryClampCallback(role),
-		OnContextOverflow:  onContextOverflow,
-		OnHardTruncate:     f.compactCallback(role),
-		Compactor:          history.NewLayeredCompactor(compactorOpts),
+		Model:             model,
+		SystemPrompt:      systemPrompt,
+		Pool:              pool,
+		MaxContext:        maxContext,
+		PerToolTimeout:    f.Cfg.PerToolTimeout,
+		MaxParallelTools:  f.Cfg.MaxParallelTools,
+		MaxTurnsPerAgent:  f.Cfg.MaxTurnsPerAgent,
+		KeepThinkTurns:    f.Cfg.EffectiveKeepThinkTurns(maxContext),
+		Reasoning:         reasoning,
+		OnMalformedCall:   f.malformedCallback(model),
+		OnStepNotes:       f.stepNotesCallback(role),
+		OnRequestStart:    onReqStart,
+		OnRequestEnd:      onReqEnd,
+		OnToolStart:       onToolStart,
+		OnToolEnd:         onToolEnd,
+		OnFuzzyToolMatch:  f.fuzzyToolMatchCallback(role),
+		OnContextOverflow: onContextOverflow,
+		OnHardTruncate:    f.compactCallback(role),
+		Compactor:         history.NewLayeredCompactor(compactorOpts),
 	}
 	if setFlowExtractor {
 		cfg.FlowIDExtractor = ExtractFlowIDs
@@ -332,56 +330,27 @@ func (f *OpenAIFactory) NewSynthesisDirector() (agent.Agent, error) {
 
 func (f *OpenAIFactory) Close() error { return nil }
 
-// buildClientPool returns a bounded-concurrency ClientPool of n distinct ChatClient instances against baseURL.
-// httpTimeout caps each HTTP call; 0 disables it. The wire API is auto-detected
-// for model unless forceAnthropic is set.
+// registryWarningLogger logs provider configuration warnings.
+func registryWarningLogger(log *Logger, pool, model string) func(registry.Warning) {
+	return func(w registry.Warning) {
+		log.Log("llm", "registry-warning", map[string]any{
+			"pool": pool, "model": model, "warning": w.String(),
+		})
+	}
+}
+
+// buildClientPool returns a pool for one SDK client with up to n concurrent users.
+// forceAnthropic overrides wire-format detection.
 func buildClientPool(baseURL, apiKey, model string, n int, httpTimeout time.Duration,
-	anthropicMaxTokens int, forceAnthropic bool) *agent.ClientPool {
+	anthropicMaxTokens int, forceAnthropic bool, onWarning func(registry.Warning)) (*agent.ClientPool, error) {
 	if n < 1 {
 		n = 1
 	}
-	clients := make([]agent.ChatClient, 0, n)
-	for i := 0; i < n; i++ {
-		clients = append(clients, newChatClient(baseURL, apiKey, model, httpTimeout, anthropicMaxTokens, forceAnthropic))
-	}
-	return agent.NewClientPoolWithClients(clients)
-}
-
-// newChatClient returns the ChatClient matching the detected wire API.
-func newChatClient(baseURL, apiKey, model string, httpTimeout time.Duration,
-	anthropicMaxTokens int, forceAnthropic bool) agent.ChatClient {
-	if agent.DetectChatFormat(baseURL, model, forceAnthropic) == agent.ChatFormatAnthropic {
-		return agent.NewAnthropicChatClient(baseURL, apiKey, httpTimeout, anthropicMaxTokens)
-	}
-	return agent.NewOpenAIChatClient(baseURL, apiKey, httpTimeout)
-}
-
-// resolveFormat returns the reasoning format for (baseURL, model) via cache, probing through client on cache miss.
-func resolveFormat(ctx context.Context, cache *agent.ReasoningFormatCache, pool *agent.ClientPool,
-	role, baseURL, model string, log *Logger) agent.ReasoningFormat {
-	client, err := pool.Acquire(ctx)
+	client, err := agent.NewChatClient(baseURL, apiKey, model, httpTimeout, anthropicMaxTokens, forceAnthropic, onWarning)
 	if err != nil {
-		log.Log("server", "reasoning-format probe aborted", map[string]any{
-			"role": role, "model": model, "err": err.Error(),
-		})
-		return agent.ReasoningFormatUnknown
+		return nil, err
 	}
-	defer pool.Release(client)
-	return cache.Resolve(ctx, client, baseURL, model,
-		func(f agent.ReasoningFormat, elapsed time.Duration, err error) {
-			fields := map[string]any{
-				"role":     role,
-				"model":    model,
-				"base_url": baseURL,
-				"format":   f.String(),
-				"elapsed":  elapsed.Round(time.Millisecond).String(),
-			}
-			if err != nil {
-				fields["err"] = err.Error()
-			}
-			log.Log("server", "reasoning-format", fields)
-		},
-	)
+	return agent.NewClientPool(client, n), nil
 }
 
 // workerSpawnFunc returns a ready-to-run worker provisioned with id and the
@@ -477,21 +446,25 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 		return append(tools, BashToolDef(cfg.ToolResultMaxBytes, bg))
 	}
 
-	// 2m headroom keeps context cancellation as the normal termination path
-	httpTimeout := cfg.TurnTimeout + 2*time.Minute
-	pool := buildClientPool(cfg.BaseURL, cfg.APIKey, cfg.Model, cfg.AgentPoolSize, httpTimeout,
-		cfg.AnthropicMaxTokens, cfg.AnthropicMessages)
+	// the SDK timeout bounds the first response byte
+	pool, err := buildClientPool(cfg.BaseURL, cfg.APIKey, cfg.Model, cfg.AgentPoolSize, cfg.TurnTimeout,
+		cfg.AnthropicMaxTokens, cfg.AnthropicMessages, registryWarningLogger(log, "model", cfg.Model))
+	if err != nil {
+		return fmt.Errorf("model pool: %w", err)
+	}
 	// dedicated log pool isolates narrator from main-pool contention
-	logPool := buildClientPool(cfg.BaseURL, cfg.APIKey, cfg.LogModel, cfg.LogPoolSize(), httpTimeout,
-		cfg.AnthropicMaxTokens, cfg.AnthropicMessages)
-	mainReasoning, logReasoning := probeReasoningHandlers(ctx, cfg, pool, logPool, log)
+	logPool, err := buildClientPool(cfg.BaseURL, cfg.APIKey, cfg.LogModel, cfg.LogPoolSize(), cfg.TurnTimeout,
+		cfg.AnthropicMaxTokens, cfg.AnthropicMessages, registryWarningLogger(log, "log-model", cfg.LogModel))
+	if err != nil {
+		return fmt.Errorf("log model pool: %w", err)
+	}
 
 	malformed := NewMalformedCounter(log)
 	defer malformed.Flush()
 	factory := &OpenAIFactory{
 		Cfg: cfg, Pool: pool,
 		Malformed: malformed, Log: log,
-		Reasoning: mainReasoning,
+		Reasoning: agent.NewReasoningHandler(),
 	}
 
 	candidates := NewCandidatePool()
@@ -697,7 +670,7 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 		Model:      cfg.LogModel,
 		Pool:       logPool,
 		CallBudget: cfg.NarrateTimeout(),
-		Summarizer: logReasoning,
+		Summarizer: agent.NewReasoningHandler(),
 		// Parent ctx so ctrl+c propagates to in-flight narration HTTP calls so shutdown doesn't
 		// wait on narration that the operator doesn't care about anymore
 		Parent: ctx,
@@ -1158,30 +1131,6 @@ func harvestInflight(ctx context.Context, inflight map[int]workerRun, log *Logge
 		out[id] = turns
 	}
 	return out
-}
-
-// probeReasoningHandlers returns reasoning handlers for cfg.Model and cfg.LogModel. The main probe goes through pool;
-// the log probe through logPool so the two probes don't contend on a single shared slot.
-func probeReasoningHandlers(ctx context.Context, cfg *config.Config,
-	pool, logPool *agent.ClientPool, log *Logger) (mainR, logR agent.ReasoningHandler) {
-	cache := agent.NewReasoningFormatCache()
-	if cfg.LogModel == cfg.Model {
-		f := resolveFormat(ctx, cache, pool, "main", cfg.BaseURL, cfg.Model, log)
-		h := agent.NewReasoningHandler(f)
-		return h, h
-	}
-	var mainFmt, logFmt agent.ReasoningFormat
-	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error {
-		mainFmt = resolveFormat(gctx, cache, pool, "main", cfg.BaseURL, cfg.Model, log)
-		return nil
-	})
-	g.Go(func() error {
-		logFmt = resolveFormat(gctx, cache, logPool, "log", cfg.BaseURL, cfg.LogModel, log)
-		return nil
-	})
-	_ = g.Wait()
-	return agent.NewReasoningHandler(mainFmt), agent.NewReasoningHandler(logFmt)
 }
 
 // snapshotIterationStart returns each alive worker's current LastInstruction

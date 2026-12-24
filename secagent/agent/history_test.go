@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -35,7 +36,7 @@ func TestHistory_ShrinkEffectiveMaxOnRejection(t *testing.T) {
 }
 
 func TestHistory_TokenTracking(t *testing.T) {
-	// Serial: SetPromptTokens mutates the process-wide calibration EMA
+	// Serial: EstimateTokens growth rides the shared default calibration bucket
 	t.Cleanup(resetCalibrationForTest)
 	h := NewHistory(4096)
 	assert.Equal(t, 4096, h.MaxContext())
@@ -52,53 +53,66 @@ func TestHistory_TokenTracking(t *testing.T) {
 
 func TestHistory_Calibration(t *testing.T) {
 	// Serial: each subtest mutates the process-wide calibration EMA
-	t.Run("starts_at_one", func(t *testing.T) {
+	run := func(feed func()) float64 {
 		resetCalibrationForTest()
 		t.Cleanup(resetCalibrationForTest)
+		feed()
 		h := NewHistory(8192)
-		assert.InDelta(t, 1.0, h.Calibration(), 0.001)
+		return h.Calibration()
+	}
+
+	t.Run("starts_at_one", func(t *testing.T) {
+		assert.InDelta(t, 1.0, run(func() {}), 0.001)
 	})
 
 	t.Run("under_count_raises", func(t *testing.T) {
-		resetCalibrationForTest()
-		t.Cleanup(resetCalibrationForTest)
-		h := NewHistory(8192)
-		h.Append(Message{Role: RoleSystem, Content: "sys"})
-		for range 10 {
-			h.Append(Message{Role: RoleUser, Content: "abcdefghij"})
-		}
-		// raw 119 tokens, reported 200 -> observed ratio ~1.68; EMA alpha=0.3 lands ~1.20
-		h.SetPromptTokens(200)
-		assert.InDelta(t, 1.20, h.Calibration(), 0.2)
+		// first observation seeds the factor
+		got := run(func() { ObservePromptTokens("", 200, 91) })
+		assert.InDelta(t, 2.2, got, 0.05)
 	})
 
 	t.Run("clamped_to_bounds", func(t *testing.T) {
-		resetCalibrationForTest()
-		t.Cleanup(resetCalibrationForTest)
-		h := NewHistory(8192)
-		h.Append(Message{Role: RoleUser, Content: "hi"})
-		h.SetPromptTokens(1_000_000)
-		assert.InDelta(t, calibrationMax, h.Calibration(), 0.001)
+		got := run(func() { ObservePromptTokens("", 1_000_000, 10) })
+		assert.InDelta(t, calibrationMax, got, 0.001)
 	})
 
 	t.Run("ema_converges", func(t *testing.T) {
-		resetCalibrationForTest()
-		t.Cleanup(resetCalibrationForTest)
-		h := NewHistory(8192)
-		h.Append(Message{Role: RoleUser, Content: strings.Repeat("x", 400)})
 		// raw 108, real 216 -> ratio 2.0; EMA converges over many updates
-		for range 50 {
-			h.SetPromptTokens(216)
-		}
-		assert.InDelta(t, 2.0, h.Calibration(), 0.05)
+		got := run(func() {
+			for range 50 {
+				ObservePromptTokens("", 216, 108)
+			}
+		})
+		assert.InDelta(t, 2.0, got, 0.05)
 	})
 }
 
-func TestHistory_WireShape(t *testing.T) {
-	// Serial: SetPromptTokens mutates the shared calibration EMA, so each subtest
-	// uses its own model bucket to stay isolated.
-	t.Cleanup(resetCalibrationForTest)
+func TestHistory_MatchesCalibrationBasis(t *testing.T) {
+	t.Parallel()
 
+	// calibration uses message-only wire counts
+	msgs := []Message{
+		{Role: RoleSystem, Content: "system prompt"},
+		{Role: RoleUser, Content: "hello world hello world"},
+		{Role: RoleAssistant, Content: "hi", ToolCalls: []ToolCall{
+			{ID: "1", Function: ToolFunction{Name: "tool", Arguments: `{"x":1}`}},
+		}},
+		{Role: RoleAssistant}, // an empty assistant turn drops from the wire
+	}
+	var want int
+	for _, m := range msgs[1:] {
+		want += rawMessageTokens(m)
+	}
+	req := llm.Request{
+		System:   llm.BlockList{llm.TextBlock{Text: msgs[0].Content}},
+		Messages: toLLM(msgs[1:]),
+		Tools:    []llm.ToolSchema{{Name: "tool", Parameters: []byte(`{"type":"object"}`)}},
+	}
+	predicted, _ := stepTokenPair(req, 0)
+	assert.Equal(t, want, predicted)
+}
+
+func TestHistory_WireShape(t *testing.T) {
 	stripAll := func(msgs []Message) []Message { return FilterThinkBlocks(msgs, 0) }
 	thinkContent := "<think>" + strings.Repeat("t", 400) + "</think>"
 
@@ -106,43 +120,22 @@ func TestHistory_WireShape(t *testing.T) {
 		h := NewHistoryForModel(8192, "wire-est", stripAll)
 		h.Append(Message{Role: RoleUser, Content: strings.Repeat("a", 400)})
 		h.Append(Message{Role: RoleAssistant, Content: thinkContent})
-		// Stored raw is 221; the wire shape strips the think block leaving 116.
-		assert.Equal(t, 116, h.EstimateTokens())
-	})
-
-	t.Run("calibration_uses_wire_estimate", func(t *testing.T) {
-		h := NewHistoryForModel(8192, "wire-cal", stripAll)
-		h.Append(Message{Role: RoleUser, Content: strings.Repeat("a", 400)})
-		h.Append(Message{Role: RoleAssistant, Content: thinkContent})
-		// real 216 over wire raw 108 -> observed ratio 2.0; stored raw 221 would give ~1.26.
-		h.RecordWireEstimate(108)
-		h.SetPromptTokens(216)
-		assert.InDelta(t, 1.3, h.Calibration(), 0.001)
+		// wire shape drops thinking and empty turns
+		assert.Equal(t, 106, h.EstimateTokens())
 	})
 
 	t.Run("growth_uses_wire_shape", func(t *testing.T) {
 		h := NewHistoryForModel(8192, "wire-growth", stripAll)
 		h.Append(Message{Role: RoleUser, Content: strings.Repeat("a", 400)})
-		h.RecordWireEstimate(108)
 		h.SetPromptTokens(108)
 		h.Append(Message{Role: RoleAssistant, Content: thinkContent})
-		// Growth is estimated over the stripped shape, not the stored think content.
-		assert.Equal(t, 116, h.EstimateTokens())
-	})
-
-	t.Run("wire_estimate_reset_on_replace", func(t *testing.T) {
-		h := NewHistoryForModel(8192, "wire-reset", nil)
-		h.RecordWireEstimate(100)
-		h.ReplaceAll(nil)
-		h.Append(Message{Role: RoleUser, Content: strings.Repeat("a", 400)})
-		// Falls back to the stored-shape estimate once the wire estimate is cleared.
-		h.SetPromptTokens(216)
-		assert.InDelta(t, 1.3, h.Calibration(), 0.001)
+		// stripped wire shape gives zero growth
+		assert.Equal(t, 108, h.EstimateTokens())
 	})
 }
 
 func TestHistory_ReplaceAllAnchor(t *testing.T) {
-	// Serial: SetPromptTokens mutates the process-wide calibration EMA
+	// Serial: EstimateTokens rides the shared default calibration bucket
 	t.Cleanup(resetCalibrationForTest)
 
 	t.Run("identical_replace_keeps_estimate", func(t *testing.T) {

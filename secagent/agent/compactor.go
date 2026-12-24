@@ -7,6 +7,8 @@ import (
 
 // Compactor compresses an agent's history when it nears the context limit.
 type Compactor interface {
+	// ShouldCompact reports whether h has reached the compaction threshold.
+	ShouldCompact(h *History) bool
 	MaybeCompact(ctx context.Context, h *History) error
 	// SetOnSelfPruneApplied installs a post-apply hook fired with the IDs dropped by the
 	// model-driven self-prune pass. Implementations that do not support self-prune may treat this as a no-op.

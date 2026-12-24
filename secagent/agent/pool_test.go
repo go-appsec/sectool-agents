@@ -7,9 +7,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jentfoo/ajent/llm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// providerStub returns scripted streams or err.
+type providerStub struct{ err error }
+
+func (p *providerStub) Name() string { return "stub" }
+
+func (p *providerStub) Stream(_ context.Context, _ llm.Request) (llm.Stream, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
+	return &llm.SliceStream{Events: turnText("ok").Events}, nil
+}
 
 type stubClient struct{}
 
@@ -21,7 +34,7 @@ func TestClientPool_Acquire(t *testing.T) {
 	t.Parallel()
 
 	t.Run("acquire_blocks_when_empty", func(t *testing.T) {
-		pool := NewClientPoolWithClients([]ChatClient{stubClient{}, stubClient{}})
+		pool := NewClientPool(stubClient{}, 2)
 		ctx := t.Context()
 
 		a1, err := pool.Acquire(ctx)
@@ -132,5 +145,84 @@ func TestClientPool_Release(t *testing.T) {
 	t.Run("nil_client_noop", func(t *testing.T) {
 		pool := NewClientPool(stubClient{}, 1)
 		assert.NotPanics(t, func() { pool.Release(nil) })
+	})
+}
+
+func TestClientPool_Provider(t *testing.T) {
+	t.Parallel()
+
+	t.Run("holds_slot_until_close", func(t *testing.T) {
+		inner := &providerStub{}
+		pool := NewClientPool(stubClient{}, 1)
+		st, err := pool.Provider(inner).Stream(t.Context(), llm.Request{})
+		require.NoError(t, err)
+
+		// slot held until stream close
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		_, err = pool.Acquire(ctx)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+
+		require.NoError(t, st.Close())
+		c, err := pool.Acquire(t.Context())
+		require.NoError(t, err)
+		pool.Release(c)
+	})
+
+	t.Run("releases_on_stream_error", func(t *testing.T) {
+		pool := NewClientPool(stubClient{}, 1)
+		_, err := pool.Provider(&providerStub{err: assert.AnError}).Stream(t.Context(), llm.Request{})
+		require.ErrorIs(t, err, assert.AnError)
+
+		c, err := pool.Acquire(t.Context())
+		require.NoError(t, err)
+		pool.Release(c)
+	})
+
+	t.Run("close_idempotent", func(t *testing.T) {
+		inner := &providerStub{}
+		pool := NewClientPool(stubClient{}, 1)
+		st, err := pool.Provider(inner).Stream(t.Context(), llm.Request{})
+		require.NoError(t, err)
+		require.NoError(t, st.Close())
+		require.NoError(t, st.Close()) // CloseOnDone can close again
+
+		// second acquire blocks
+		c, err := pool.Acquire(t.Context())
+		require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		_, err = pool.Acquire(ctx)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		pool.Release(c)
+	})
+
+	t.Run("name_follows_inner", func(t *testing.T) {
+		pool := NewClientPool(stubClient{}, 1)
+		assert.Equal(t, "stub", pool.Provider(&providerStub{}).Name())
+	})
+}
+
+func TestClientPool_Binding(t *testing.T) {
+	t.Parallel()
+
+	t.Run("exposes_provider_source", func(t *testing.T) {
+		p := &llm.ScriptedProvider{}
+		pool := NewClientPool(&loopClient{provider: p, model: loopModel()}, 1)
+		provider, model, ok := pool.Binding()
+		require.True(t, ok)
+		assert.Same(t, p, provider)
+		assert.Equal(t, loopModel(), model)
+	})
+
+	t.Run("plain_client_has_no_binding", func(t *testing.T) {
+		_, _, ok := NewClientPool(stubClient{}, 1).Binding()
+		assert.False(t, ok)
+	})
+
+	t.Run("nil_pool_has_no_binding", func(t *testing.T) {
+		var pool *ClientPool
+		_, _, ok := pool.Binding()
+		assert.False(t, ok)
 	})
 }

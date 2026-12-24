@@ -417,7 +417,7 @@ func TestCompactRemainder(t *testing.T) {
 
 	t.Run("oversized_keep_turns_degrades", func(t *testing.T) {
 		big := strings.Repeat("x", 6_000)
-		h := buildFattyHistory(26_000, big)
+		h := buildFattyHistory(28_000, big)
 		report, err := CompactRemainder(h, CompactionOptions{
 			HighWatermark: 0.50, LowWatermark: 0.20, KeepTurns: 64,
 		})
@@ -525,7 +525,7 @@ func TestCompactRemainder(t *testing.T) {
 		const model = "compact-wire-stale"
 		big := strings.Repeat("x", 6_000)
 		h := NewHistoryForModel(8192, model, func(msgs []Message) []Message {
-			return inlineHandler{}.Replay(msgs, 1)
+			return NewReasoningHandler().Replay(msgs, 1)
 		})
 		h.Append(Message{Role: RoleSystem, Content: "sys prompt"})
 		for i := range 5 {
@@ -561,7 +561,7 @@ func TestCompactRemainder(t *testing.T) {
 		const model = "compact-wire-live"
 		think := "< think>" + strings.Repeat("r", 6_000) + "< /think>answer"
 		h := NewHistoryForModel(4096, model, func(msgs []Message) []Message {
-			return inlineHandler{}.Replay(msgs, 2)
+			return NewReasoningHandler().Replay(msgs, 2)
 		})
 		h.Append(Message{Role: RoleSystem, Content: "sys"})
 		for i := range 3 {

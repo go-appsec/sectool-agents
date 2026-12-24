@@ -44,10 +44,8 @@ type History struct {
 	messages []Message
 	// model scopes the token calibration; wireShape maps stored messages to
 	// the shape sent on the wire before estimation (nil keeps stored shape).
-	model     string
-	wireShape func([]Message) []Message
-	// wireRaw is the last recorded uncalibrated estimate of the wire shape.
-	wireRaw          int
+	model            string
+	wireShape        func([]Message) []Message
 	lastPromptTokens int
 	baselineMsgCount int // messages length when lastPromptTokens was recorded
 	maxContext       int
@@ -101,26 +99,12 @@ func (h *History) Append(m Message) {
 	h.messages = append(h.messages, m)
 }
 
-// SetPromptTokens records the server-reported prompt token count and feeds the model-scoped
-// calibration EMA, comparing against the recorded wire estimate when available.
+// SetPromptTokens anchors EstimateTokens at n with the current message count as its baseline.
 func (h *History) SetPromptTokens(n int) {
 	h.mu.Lock()
-	raw := h.wireRaw
-	if raw <= 0 {
-		raw = h.rawEstimateRangeLocked(0, len(h.messages))
-	}
+	defer h.mu.Unlock()
 	h.lastPromptTokens = n
 	h.baselineMsgCount = len(h.messages)
-	h.mu.Unlock()
-	ObservePromptTokens(h.model, n, raw)
-}
-
-// RecordWireEstimate stores the uncalibrated token estimate of the message shape actually sent on
-// the wire, keeping calibration and growth estimates like-for-like. Cleared on history replacement.
-func (h *History) RecordWireEstimate(raw int) {
-	h.mu.Lock()
-	h.wireRaw = raw
-	h.mu.Unlock()
 }
 
 // MaxContext returns the configured ceiling.
@@ -307,7 +291,6 @@ func (h *History) replaceAllLocked(msgs []Message) {
 		h.lastPromptTokens += h.estimateRangeLocked(0, len(msgs)) - prevBase
 		h.baselineMsgCount = len(msgs)
 	}
-	h.wireRaw = 0
 }
 
 // IterationBoundaryID returns the HistoryID watermark for the current iter.

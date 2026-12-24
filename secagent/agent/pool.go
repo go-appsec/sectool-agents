@@ -3,10 +3,15 @@ package agent
 import (
 	"context"
 	"errors"
+	"sync"
+
+	"github.com/jentfoo/ajent/llm"
 )
 
-// ClientPool is a bounded-concurrency gate over one or more ChatClient instances.
+// ClientPool is a bounded-concurrency gate handing out one shared ChatClient
+// up to n times concurrently.
 type ClientPool struct {
+	client  ChatClient
 	clients chan ChatClient
 	size    int
 }
@@ -16,22 +21,9 @@ func NewClientPool(client ChatClient, n int) *ClientPool {
 	if n < 1 {
 		n = 1
 	}
-	p := &ClientPool{clients: make(chan ChatClient, n), size: n}
+	p := &ClientPool{client: client, clients: make(chan ChatClient, n), size: n}
 	for i := 0; i < n; i++ {
 		p.clients <- client
-	}
-	return p
-}
-
-// NewClientPoolWithClients returns a pool wrapping the given clients.
-func NewClientPoolWithClients(clients []ChatClient) *ClientPool {
-	n := len(clients)
-	if n < 1 {
-		n = 1
-	}
-	p := &ClientPool{clients: make(chan ChatClient, n), size: n}
-	for _, c := range clients {
-		p.clients <- c
 	}
 	return p
 }
@@ -58,4 +50,57 @@ func (p *ClientPool) Release(c ChatClient) {
 		return
 	}
 	p.clients <- c
+}
+
+// Binding returns the pooled client's provider and model. ok is false without a binding.
+func (p *ClientPool) Binding() (provider llm.Provider, model llm.Model, ok bool) {
+	if p == nil {
+		return nil, llm.Model{}, false
+	}
+	src, isSource := p.client.(ProviderSource)
+	if !isSource {
+		return nil, llm.Model{}, false
+	}
+	provider, model = src.Provider()
+	return provider, model, true
+}
+
+// Provider holds a pool slot until each returned stream closes. Slot release is idempotent.
+func (p *ClientPool) Provider(inner llm.Provider) llm.Provider {
+	return pooledProvider{Provider: inner, pool: p}
+}
+
+// pooledProvider acquires pool slots for streams.
+type pooledProvider struct {
+	llm.Provider
+	pool *ClientPool
+}
+
+// Stream holds a pool slot for the lifetime of the stream it opens.
+func (p pooledProvider) Stream(ctx context.Context, req llm.Request) (llm.Stream, error) {
+	c, err := p.pool.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	st, err := p.Provider.Stream(ctx, req)
+	if err != nil {
+		p.pool.Release(c)
+		return nil, err
+	}
+	return &releasingStream{Stream: st, pool: p.pool, client: c}, nil
+}
+
+// releasingStream returns its pool slot on the first Close.
+type releasingStream struct {
+	llm.Stream
+	pool    *ClientPool
+	client  ChatClient
+	release sync.Once
+}
+
+// Close closes the stream and releases the pool slot.
+func (s *releasingStream) Close() error {
+	err := s.Stream.Close()
+	s.release.Do(func() { s.pool.Release(s.client) })
+	return err
 }
