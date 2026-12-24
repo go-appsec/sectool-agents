@@ -75,10 +75,11 @@ func kernelRetryPolicy() llm.RetryPolicy {
 	return p
 }
 
-// NewChatClient returns a ChatClient bound to model. Requests must use the same
-// model. timeout bounds the first response byte when positive. anthropicMaxTokens
-// sets the Messages API output cap, with <=0 using the default. onWarning receives
-// configuration and request adjustments, or nil to discard them.
+// NewChatClient returns a ChatClient for model at baseURL using apiKey. Requests
+// must use the same model. timeout bounds the first response byte when positive.
+// anthropicMaxTokens sets the Messages API cap, with <=0 using the default.
+// forceAnthropic overrides detection. onWarning receives configuration and request
+// warnings, or nil to discard them.
 func NewChatClient(baseURL, apiKey, model string, timeout time.Duration,
 	anthropicMaxTokens int, forceAnthropic bool, onWarning func(registry.Warning)) (ChatClient, error) {
 	format := DetectChatFormat(baseURL, model, forceAnthropic)

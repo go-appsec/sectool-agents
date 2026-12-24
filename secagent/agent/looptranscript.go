@@ -46,8 +46,7 @@ func (t transcript) Messages() []llm.Message {
 	return toLLM(msgs)
 }
 
-// Append stores the kernel's reply and result blocks. Prompt usage is anchored
-// before the reply so growth estimates include them.
+// Append stores the kernel's reply and result blocks.
 func (t transcript) Append(app loop.Appended) {
 	if p := app.Usage.Prompt(); p > 0 {
 		t.h.SetPromptTokens(p)

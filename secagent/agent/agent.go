@@ -102,8 +102,6 @@ type Agent interface {
 	ContextUsage() (tokens, max int)
 	// EffectiveContextUsage is like ContextUsage but reports the effective context ceiling.
 	EffectiveContextUsage() (tokens, max int)
-	// ReplaceHistory installs msgs as the agent's working memory. The system
-	// prompt is preserved (re-prepended if msgs[0] is not a system message).
 	// ReplaceHistory installs msgs as working memory, preserves the system prompt,
 	// and resets the iteration boundary. It cancels and waits for any active Drain.
 	ReplaceHistory(msgs []Message)
