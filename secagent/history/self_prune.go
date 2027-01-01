@@ -19,13 +19,13 @@ const (
 
 const selfPruneSystemPrompt = `You are reviewing a security-testing agent's history of tool calls and helping it free context space without losing load-bearing evidence. Respond with JSON only — no prose, no markdown fences.`
 
-// selfPruneRetryTemperature is the retry temp; slightly above default to encourage variance.
+// selfPruneRetryTemperature is the retry temp, slightly above default to encourage variance.
 const selfPruneRetryTemperature float32 = 1.2
 
 // ErrEmptyResponse signals an empty model response (drives one retry).
 var ErrEmptyResponse = errors.New("empty response")
 
-// SelfPruneCallback returns an OnSelfPruneCandidates callback; nil if s is unconfigured.
+// SelfPruneCallback returns an OnSelfPruneCandidates callback, nil if s is unconfigured.
 func SelfPruneCallback(s *Summarizer) func(ctx context.Context, aux *AuxBudget, snapshot []agent.Message) ([]string, error) {
 	return func(ctx context.Context, aux *AuxBudget, snapshot []agent.Message) ([]string, error) {
 		if s == nil || s.Pool == nil || s.Model == "" {
@@ -69,7 +69,8 @@ func SelfPruneCallback(s *Summarizer) func(ctx context.Context, aux *AuxBudget, 
 	}
 }
 
-// runSelfPruneSelection runs one selection call, retrying once on ErrEmptyResponse; returns nil/nil on a second blank.
+// runSelfPruneSelection runs one selection call, retrying once on ErrEmptyResponse.
+// Returns nil/nil on a second blank.
 func runSelfPruneSelection(ctx context.Context, s *Summarizer, prompt string, total int) ([]int, error) {
 	selected, raw, err := selfPruneRunOnce(ctx, s, prompt, total, nil)
 	if err == nil {
@@ -130,7 +131,7 @@ type toolEvent struct {
 }
 
 // buildToolEvents returns one toolEvent per tool_call paired with its result.
-// Repair-error results are excluded — every mechanical pass protects them, so
+// Repair-error results are excluded. Every mechanical pass protects them, so
 // self-prune must never select (and drop) them either.
 func buildToolEvents(msgs []agent.Message) []toolEvent {
 	resultByID := map[string]agent.Message{}

@@ -40,7 +40,8 @@ func main() {
 	cfg.SectoolStatePath = filepath.Join(os.TempDir(), "secagent-state.json")
 	attached := orchestrator.MCPReachable(ctx, cfg.MCPPort)
 
-	// version check may be fatal if not found or is old and we need to launch the mcp server
+	// version check exits when no usable binary is found, or on a stale
+	// binary when secagent spawns sectool itself
 	resolved, err := sectoolcheck.CheckVersion(ctx, log.Log, cfg.SectoolBinary, cfg.SectoolStatePath, cfg.SkipVersionCheck, !attached)
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err.Error())
@@ -65,7 +66,7 @@ func main() {
 			default:
 				_, _ = fmt.Fprintln(os.Stderr, "Ctrl+C (3/3) — killing.")
 				sd.RequestKill()
-				// cancel the root ctx (kills the sectool child via CommandContext); the
+				// cancel the root ctx (kills the sectool child via CommandContext), the
 				// deferred log.Close is skipped by os.Exit and the OS reclaims the fd
 				cancel()
 				os.Exit(130)

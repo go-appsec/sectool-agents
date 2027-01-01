@@ -70,7 +70,7 @@ func Establish(ctx context.Context, url, prefix string, maxResultBytes int) (*Cl
 	return cl, defs, nil
 }
 
-// handshakeFailure tags deadline expiry with ErrHandshakeTimeout; parent
+// handshakeFailure tags deadline expiry with ErrHandshakeTimeout. Parent
 // cancellation and genuine rejections pass through untagged.
 func handshakeFailure(hsCtx context.Context, err error) error {
 	if hsCtx.Err() == context.DeadlineExceeded {
@@ -115,7 +115,7 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]any)
 }
 
 // ToolDefs returns one agent.ToolDef per sectool tool. Names are
-// prefixed with prefix; results are truncated to maxResultBytes.
+// prefixed with prefix and results are truncated to maxResultBytes.
 func (c *Client) ToolDefs(tools []mcp.Tool, prefix string, maxResultBytes int) ([]agent.ToolDef, error) {
 	defs := make([]agent.ToolDef, 0, len(tools))
 	for _, t := range tools {

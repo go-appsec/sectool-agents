@@ -22,7 +22,6 @@ type CompactionOptions struct {
 	RecoveryThreshold float64
 }
 
-// TODO - tune defaultRecoveryThreshold based on history.CompactorOptions.OnCompact telemetry
 const defaultRecoveryThreshold = 0.25
 
 // CompactionReport describes the result of a Compact call.
@@ -57,7 +56,7 @@ func StripAssistantThink(m *Message) bool {
 	return true
 }
 
-// Compaction-stub marker prefixes; new prefixes must also be added to IsCompactionStub.
+// Compaction-stub marker prefixes. New prefixes must also be added to IsCompactionStub.
 const (
 	stubPrefix    = "(compacted: "
 	DistillPrefix = "(distilled batch "
@@ -70,7 +69,7 @@ func IsCompactionStub(content string) bool {
 }
 
 // StubToolResult replaces m's Content with a compact stub and returns true when m.Content changed.
-// model scopes the reported token estimate's calibration bucket; "" uses the default bucket.
+// model scopes the reported token estimate's calibration bucket, "" uses the default bucket.
 // Skips repair-error messages and content already stubbed. Idempotent.
 func StubToolResult(m *Message, model string) bool {
 	if m.Role != RoleTool || m.IsRepairError {
@@ -160,10 +159,8 @@ func CompactRemainder(h *History, opt CompactionOptions) (CompactionReport, erro
 	// every pass protects the same trailing keep-turn window
 	bound := KeepWindowStart(msgs, keep)
 
-	// strip inline think from oldest assistants; trailing window keeps chain-of-thought continuity.
-	// With a wire shape the wire already drops think from assistants outside the keep-think tail,
-	// so only strip where the wire still carries it and the strip saves real tokens. One batched
-	// write per pass keeps this O(n) instead of a clone + re-estimate per message.
+	// strip inline think from oldest assistants, the trailing window keeps chain-of-thought continuity
+	// the wire already drops think outside the keep-think tail, one batched write per pass keeps this O(n)
 	var thinkCount int
 	wire := h.WireView(msgs)
 	for i := 0; i < bound && i < len(wire); i++ {
@@ -185,8 +182,8 @@ func CompactRemainder(h *History, opt CompactionOptions) (CompactionReport, erro
 		return report, nil
 	}
 
-	// stub oldest tool results; repair errors carry schema guidance, skip them.
-	// One write-back per pass; remaining tracks local savings toward target.
+	// stub oldest tool results, repair errors carry schema guidance and are skipped
+	// one write-back per pass, remaining tracks local savings toward target
 	var stubbed, repairsProtected int
 	remaining := h.EstimateTokens() - target
 	for i := 0; i < bound && remaining > 0; i++ {
@@ -214,7 +211,7 @@ func CompactRemainder(h *History, opt CompactionOptions) (CompactionReport, erro
 		return report, nil
 	}
 
-	// Truncate older assistant content to its first sentence; one write-back per pass
+	// truncate older assistant content to its first sentence, one write-back per pass
 	var truncCount int
 	remaining = h.EstimateTokens() - target
 	for i := 0; i < bound && remaining > 0; i++ {
@@ -243,7 +240,7 @@ func CompactRemainder(h *History, opt CompactionOptions) (CompactionReport, erro
 		return report, nil
 	}
 
-	// Drop oldest full turn triples until under target or nothing left; one write-back per pass
+	// drop oldest full turn triples until under target or nothing left, one write-back per pass
 	var droppedTurns int
 	remaining = h.EstimateTokens() - target
 	for remaining > 0 {
@@ -263,7 +260,7 @@ func CompactRemainder(h *History, opt CompactionOptions) (CompactionReport, erro
 		report.DroppedTurns = droppedTurns
 	}
 
-	// drop stale user messages; turn-drop only starts on assistants, so a history
+	// drop stale user messages, turn-drop only starts on assistants so a history
 	// dominated by installed user directives would otherwise be uncompactable
 	var droppedUsers int
 	remaining = h.EstimateTokens() - target
@@ -282,7 +279,7 @@ func CompactRemainder(h *History, opt CompactionOptions) (CompactionReport, erro
 		report.DroppedUsers = droppedUsers
 	}
 
-	// hard truncate: a single huge tool result can survive turn-drop;
+	// hard truncate, a single huge tool result can survive turn-drop
 	// shrink keep window to 2 to drop more while preserving tool pairing
 	if opt.HardTruncateOnOverflow && h.EstimateTokens() > high {
 		var hardDropped int
@@ -305,7 +302,7 @@ func CompactRemainder(h *History, opt CompactionOptions) (CompactionReport, erro
 		}
 	}
 
-	// last resort: the protected tail alone exceeds the high watermark; stub tool
+	// last resort, the protected tail alone exceeds the high watermark, stub tool
 	// results inside it (pairing preserved) rather than wedging the agent
 	if opt.HardTruncateOnOverflow && h.EstimateTokens() > high {
 		var tailStubbed int
@@ -336,7 +333,7 @@ func CompactRemainder(h *History, opt CompactionOptions) (CompactionReport, erro
 }
 
 // MergeReports concatenates PassesApplied and sums counters across a and b.
-// Before is taken from a; After is b.After when non-zero, else a.After.
+// Before is taken from a. After is b.After when non-zero, else a.After.
 func MergeReports(a, b CompactionReport) CompactionReport {
 	after := b.After
 	if after == 0 {
@@ -447,7 +444,7 @@ func firstSentence(s string) string {
 }
 
 // clampKeepTurns caps keep so the protected window leaves at least one turn
-// compactable; an oversized keep would otherwise turn every pass into a no-op.
+// compactable. An oversized keep would otherwise turn every pass into a no-op.
 func clampKeepTurns(msgs []Message, keep int) int {
 	if n := len(turnStarts(msgs)); n > 1 {
 		return min(keep, n-1)
@@ -480,9 +477,8 @@ func turnStarts(msgs []Message) []int {
 
 // turnEnd returns the exclusive end index of the turn starting at msgs[start],
 // an assistant message. Consumes paired tool results plus a trailing text
-// assistant (no tool calls of its own); text followed by further results —
-// histories assembled outside Drain — keeps consumption going so those results
-// are never orphaned.
+// assistant (no tool calls of its own) and any further tool results after it,
+// so results are never orphaned (histories assembled outside Drain).
 func turnEnd(msgs []Message, start int) int {
 	end := start + 1
 	for end < len(msgs) && msgs[end].Role == RoleTool {
@@ -491,7 +487,7 @@ func turnEnd(msgs []Message, start int) int {
 	if end >= len(msgs) || msgs[end].Role != RoleAssistant || len(msgs[end].ToolCalls) != 0 {
 		return end
 	}
-	// trailing text is part of this turn's final reply; do not swallow a next
+	// trailing text is part of this turn's final reply, do not swallow a next
 	// turn's assistant-with-tool-calls
 	end++
 	for end < len(msgs) && msgs[end].Role == RoleTool {

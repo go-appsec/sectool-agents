@@ -1,0 +1,43 @@
+# Compose-only sample: the smallest working lab definition.
+#
+# The compose file below declares the app and the labdef references it.
+# Bring it up with:
+#
+#   seclab run --labdef examples/compose-only/labdef.yaml
+#
+# The labdef networks are created by the controller, so the compose file
+# marks them external. With `source.kind: images` the controller copies
+# compose.yaml (and any compose.*.yaml siblings) into the box itself. Published ports are owned by the labdef's
+# `publish:` list via the seclab.override.yaml the executor writes, so the
+# compose file must not publish them itself.
+apiVersion: seclab/v1
+name: sample-compose
+description: |
+  Compose-only sample app: nginx serving a static page behind the edge
+  network. Used by the TestIntegrationBringUpComposeOnly integration
+  test and as the smallest user example.
+
+source:
+  kind: images
+
+start:
+  compose: compose.yaml
+
+health:
+  - name: http-up
+    from: vantage:client
+    http: { url: "http://app:80/", status: 200, timeout: 120s }
+
+vantages:
+  client:
+    image: curlimages/curl:latest
+    networks: [edge]
+
+networks:
+  edge: {}
+
+publish:
+  - app:80
+
+artifacts:
+  - "/var/log/nginx/**"

@@ -1,0 +1,38 @@
+# Source-built sample: the app image is built in the box from a
+# Dockerfile during the warm phase, so the build step may use the
+# network (isolate cuts egress after build, pre-run forbids it).
+apiVersion: seclab/v1
+name: sample-src
+description: |
+  Source-built sample app: a tiny image built in the box with docker
+  build during the warm phase. Used by the
+  TestIntegrationBringUpSourceBuild integration test.
+
+source:
+  kind: local-dir
+  path: .
+  copy:
+    - compose.yaml
+    - Dockerfile
+
+build:
+  - run: sudo docker build -t sample-src:latest .
+
+start:
+  compose: compose.yaml
+
+health:
+  - name: http-up
+    from: vantage:client
+    http: { url: "http://app:80/", status: 200, timeout: 180s }
+
+vantages:
+  client:
+    image: curlimages/curl:latest
+    networks: [edge]
+
+networks:
+  edge: {}
+
+publish:
+  - app:80

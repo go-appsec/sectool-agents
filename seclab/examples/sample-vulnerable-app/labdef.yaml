@@ -1,0 +1,50 @@
+apiVersion: seclab/v1
+name: sample-vulnerable-app
+description: |
+  A deliberately vulnerable orders API.
+  Known issues: an IDOR on GET /orders/<id> (no ownership check) and a
+  weakening-only stack-trace leak behind APP_DEBUG=true, which is declared
+  as an intentional weakening and must file as a hardening note, never a
+  finding.
+source:
+  kind: local-dir
+  path: .
+  copy: ["src", "compose.yaml"]
+
+start:
+  compose: compose.yaml
+  project: sample-vulnerable-app
+
+health:
+  - name: http-up
+    from: vantage:client
+    http: { url: "http://app:8080/healthz", status: 200, timeout: 60s }
+
+vantages:
+  client:
+    image: seclab/toolkit:latest
+    networks: [edge]
+  insider:
+    image: seclab/toolkit:latest
+    networks: [internal]
+
+networks:
+  edge: {}
+  internal: { internal: true }
+
+accounts:
+  alice:
+    create: { service: app, run: "echo 'alice-token'" }
+    tier: user
+
+intentional:
+  - id: debug-flag
+    tier: weakening
+    description: "APP_DEBUG=true exposes stack traces on /error"
+    apply: { op: set_env, service: app, env: { APP_DEBUG: "true" } }
+
+network:
+  mode: isolate
+
+oast:
+  mode: in-box

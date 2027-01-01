@@ -1,6 +1,6 @@
 // Package sectoolcheck performs a presence + best-effort staleness check on
 // the external sectool binary at agent startup. Missing-binary is fatal at
-// resolve time; staleness is fatal only when secagent will spawn sectool
+// resolve time. Staleness is fatal only when secagent is about to spawn sectool
 // itself, and informational (log-only) when attaching to an already-running
 // MCP. Transient failures (network error, unparseable output) are logged
 // and ignored. The latest-version lookup hits the Go module proxy directly
@@ -108,7 +108,7 @@ var (
 // proxyURLFn is a seam so tests can point fetchLatest at httptest.
 var proxyURLFn = func() string { return proxyBaseURL }
 
-// checkVersion is the testable core; statePath and now are injected.
+// checkVersion is the testable core, with statePath and now injected.
 func checkVersion(ctx context.Context, log LogFunc, binary, statePath string, fatalOnStale bool, now time.Time) error {
 	installed, ok := readInstalledFn(ctx, binary)
 	if !ok {
@@ -151,7 +151,7 @@ func latestFromStateOrFetch(ctx context.Context, log LogFunc, statePath string, 
 				return v, true
 			}
 		}
-		// failure entry within TTL — skip the comparison entirely
+		// failure entry within TTL, skip the comparison entirely
 		return semver{}, false
 	}
 

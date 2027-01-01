@@ -1,0 +1,12 @@
+services:
+  app:
+    image: nginx:alpine
+    expose:
+      - "80"
+    networks:
+      - edge
+
+networks:
+  edge:
+    external: true
+    name: edge

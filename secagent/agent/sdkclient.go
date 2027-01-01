@@ -75,22 +75,50 @@ func kernelRetryPolicy() llm.RetryPolicy {
 	return p
 }
 
-// NewChatClient returns a ChatClient for model at baseURL using apiKey. Requests
-// must use the same model. timeout bounds the first response byte when positive.
-// anthropicMaxTokens sets the Messages API cap, with <=0 using the default.
-// forceAnthropic overrides detection. onWarning receives configuration and request
-// warnings, or nil to discard them.
-func NewChatClient(baseURL, apiKey, model string, timeout time.Duration,
-	anthropicMaxTokens int, forceAnthropic bool, onWarning func(registry.Warning)) (ChatClient, error) {
-	format := DetectChatFormat(baseURL, model, forceAnthropic)
+// Warning is one configuration or request adjustment the provider layer
+// surfaced. Never fatal, but every warning should be shown.
+type Warning = registry.Warning
+
+// WarningFunc receives each Warning as it is produced.
+type WarningFunc func(Warning)
+
+// ChatClientOptions configures NewChatClientOptions.
+type ChatClientOptions struct {
+	BaseURL string
+	APIKey  string
+	Model   string
+	// Timeout bounds the first response byte when positive.
+	Timeout time.Duration
+	// AnthropicMaxTokens sets the Messages API cap, with <=0 using the default.
+	AnthropicMaxTokens int
+	// ForceAnthropic overrides format detection.
+	ForceAnthropic bool
+	// OnWarning receives configuration and request warnings, or nil to discard them.
+	OnWarning WarningFunc
+}
+
+// NewChatClientOptions returns a ChatClient bound to opts.Model. Every
+// request through the client uses that model.
+func NewChatClientOptions(opts ChatClientOptions) (ChatClient, error) {
+	format := DetectChatFormat(opts.BaseURL, opts.Model, opts.ForceAnthropic)
 	client, _, err := registry.NewClient(sdkProviderName,
-		sdkProviderConfig(format, baseURL, apiKey, model, timeout, anthropicMaxTokens),
-		model, registry.RegistryOptions{UserAgent: "secagent/" + version.Version, OnWarning: onWarning})
+		sdkProviderConfig(format, opts.BaseURL, opts.APIKey, opts.Model, opts.Timeout, opts.AnthropicMaxTokens),
+		opts.Model, registry.RegistryOptions{UserAgent: "secagent/" + version.Version, OnWarning: opts.OnWarning})
 	if err != nil {
 		return nil, err
 	}
-	return &sdkClient{client: client, model: client.Model(), modelID: model,
-		dialect: sdkDialect(format), onWarning: onWarning}, nil
+	return &sdkClient{client: client, model: client.Model(), modelID: opts.Model,
+		dialect: sdkDialect(format), onWarning: opts.OnWarning}, nil
+}
+
+// NewChatClient is NewChatClientOptions with positional fields, kept for the
+// orchestrator's single call site.
+func NewChatClient(baseURL, apiKey, model string, timeout time.Duration,
+	anthropicMaxTokens int, forceAnthropic bool, onWarning WarningFunc) (ChatClient, error) {
+	return NewChatClientOptions(ChatClientOptions{
+		BaseURL: baseURL, APIKey: apiKey, Model: model, Timeout: timeout,
+		AnthropicMaxTokens: anthropicMaxTokens, ForceAnthropic: forceAnthropic, OnWarning: onWarning,
+	})
 }
 
 // sdkProviderConfig returns the registry config for one provider and model.
@@ -174,9 +202,9 @@ func modelConfigFor(format ChatFormat, model string, anthropicMaxTokens int) llm
 type sdkClient struct {
 	client    *registry.Client
 	model     llm.Model
-	modelID   string                 // fallback response model ID
-	dialect   llm.Dialect            // response conversion dialect
-	onWarning func(registry.Warning) // nil disables warnings
+	modelID   string      // fallback response model ID
+	dialect   llm.Dialect // response conversion dialect
+	onWarning WarningFunc // nil disables warnings
 }
 
 var (

@@ -1,0 +1,17 @@
+name: seclab Tests - Pull Request
+
+on:
+  pull_request:
+    paths:
+      - 'seclab/**'
+      - 'secagent/**'
+      - '.golangci.yml'
+      - '.github/workflows/seclab-tests-workflow.yml'
+      - '.github/workflows/seclab-tests-pr.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  call-reusable:
+    uses: ./.github/workflows/seclab-tests-workflow.yml

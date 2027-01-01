@@ -72,7 +72,7 @@ func (adaptiveHandler) Tail(resp ChatResponse) string {
 }
 
 // SummaryReasoningEffort is forwarded as `reasoning_effort` on summary calls (narrator + per-agent status).
-// "none" disables reasoning on supporting backends; unsupported backends ignore it.
+// "none" disables reasoning on supporting backends. Unsupported backends ignore it.
 const SummaryReasoningEffort = "none"
 
 // CompressionReasoningEffort is forwarded as reasoning_effort on iteration-boundary history compression.

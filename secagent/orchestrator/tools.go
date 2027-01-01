@@ -44,7 +44,7 @@ type MergeSubmitter interface {
 }
 
 // WorkerToolDefs returns the per-worker tool set (report_finding_candidate).
-// dedupReviewer (optional) classifies candidates against filed findings; merger (optional) handles "merge" verdicts.
+// dedupReviewer (optional) classifies candidates against filed findings, merger (optional) handles "merge" verdicts.
 func WorkerToolDefs(candidates *CandidatePool, writer *FindingWriter,
 	workerID int, dedupReviewer CandidateDedupReviewer, merger MergeSubmitter) []agent.ToolDef {
 	return []agent.ToolDef{
@@ -161,12 +161,12 @@ func dedupRejectOrMerge(ctx context.Context, dedupReviewer CandidateDedupReviewe
 	}
 	verdict, err := dedupReviewer.ClassifyCandidate(ctx, in, digests)
 	if err != nil {
-		// Fail-open on classifier errors: let the candidate enter the pool
-		// and rely on the verifier-side dedup pipeline as the safety net.
+		// fail-open on classifier errors, the candidate enters the pool and the
+		// verifier-side dedup pipeline is the safety net
 		return agent.ToolResult{}, false
 	}
 	switch verdict.Action {
-	case dedupActionDuplicate:
+	case VerdictDuplicate:
 		return agent.ToolResult{
 			Text: fmt.Sprintf(
 				"Rejected: matches already-filed finding %s. Pick a different angle — your candidate is fully covered there.",
@@ -174,9 +174,9 @@ func dedupRejectOrMerge(ctx context.Context, dedupReviewer CandidateDedupReviewe
 			),
 			IsError: true,
 		}, true
-	case dedupActionMerge:
+	case VerdictMerge:
 		if merger == nil {
-			// No async merge available; degrade to a duplicate-style reject.
+			// no async merge available, degrade to a duplicate-style reject
 			return agent.ToolResult{
 				Text: fmt.Sprintf(
 					"Rejected: matches already-filed finding %s. Pick a different angle — your candidate is fully covered there.",
@@ -198,8 +198,8 @@ func dedupRejectOrMerge(ctx context.Context, dedupReviewer CandidateDedupReviewe
 
 // BashToolDef returns an unrestricted shell-execution tool. maxResultBytes caps
 // the output returned to the model (<= 0 disables the cap). bg (optional)
-// enables background=true; nil rejects it. Command filtering is deliberately
-// absent — access is gated by --allow-bash at the controller level.
+// enables background=true, nil rejects it. Command filtering is deliberately
+// absent, access is gated by --allow-bash at the controller level.
 func BashToolDef(maxResultBytes int, bg *BashBackground) agent.ToolDef {
 	return agent.ToolDef{
 		Name: "bash",
@@ -505,7 +505,7 @@ headers, and observed behavior — never cite flow IDs, OAST session IDs, or oth
 type TakenIDsFunc func() map[int]bool
 
 // DecisionToolDefs returns the per-worker decision tool set (decide_worker).
-// takenIDs validates fork.new_worker_id; both takenIDs and log may be nil.
+// takenIDs validates fork.new_worker_id, both takenIDs and log may be nil.
 func DecisionToolDefs(decisions *DecisionQueue, takenIDs TakenIDsFunc, log *Logger) []agent.ToolDef {
 	reject := func(name string) agent.ToolResult {
 		cur := decisions.Phase()
@@ -706,7 +706,7 @@ func DecisionToolDefs(decisions *DecisionQueue, takenIDs TakenIDsFunc, log *Logg
 }
 
 // SynthesisToolDefs returns the synthesis tool set (plan_workers, direction_done, end_run).
-// guardState (required) gates end_run; takenIDs, completedIDs, and aliveWorkerIDs are optional plan/end_run validators.
+// guardState (required) gates end_run, takenIDs, completedIDs, and aliveWorkerIDs are optional plan/end_run validators.
 func SynthesisToolDefs(decisions *DecisionQueue, guardState func() (iter, runFindings int),
 	takenIDs TakenIDsFunc, completedIDs func() map[int]bool, aliveWorkerIDs func() []int) []agent.ToolDef {
 	reject := func(name string) agent.ToolResult {
@@ -899,16 +899,12 @@ func SynthesisToolDefs(decisions *DecisionQueue, guardState func() (iter, runFin
 // requiredFieldsErr returns a rejection message naming every empty required
 // field, or "" when all are present.
 func requiredFieldsErr(fields map[string]string) string {
-	var missing []string
-	for name, val := range fields {
-		if strings.TrimSpace(val) == "" {
-			missing = append(missing, name)
-		}
-	}
+	missing := bulk.SliceFilter(func(name string) bool { return strings.TrimSpace(fields[name]) == "" },
+		bulk.MapKeysSlice(fields))
 	if len(missing) == 0 {
 		return ""
 	}
-	sort.Strings(missing)
+	slices.Sort(missing)
 	return "Rejected: missing required field(s): " + strings.Join(missing, ", ") + "."
 }
 
@@ -962,11 +958,8 @@ func formatTakenIDs(taken map[int]bool) string {
 	if len(taken) == 0 {
 		return "(none)"
 	}
-	ids := make([]int, 0, len(taken))
-	for id := range taken {
-		ids = append(ids, id)
-	}
-	sort.Ints(ids)
+	ids := bulk.MapKeysSlice(taken)
+	slices.Sort(ids)
 	if len(ids) > 20 {
 		ids = ids[:20]
 	}

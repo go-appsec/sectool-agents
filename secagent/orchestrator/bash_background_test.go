@@ -113,7 +113,7 @@ func TestBashToolDefBackground(t *testing.T) {
 		assert.FileExists(t, stdoutPath)
 		assert.FileExists(t, stderrPath)
 
-		// echo already exited; KillAll is a fast no-kill join
+		// echo already exited, KillAll is a fast no-kill join
 		bg.KillAll()
 		assert.Contains(t, bgWaitStopped(t, stdoutPath), "stopped")
 	})
@@ -144,18 +144,17 @@ func TestBashToolDefForegroundGroupKill(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 		defer cancel()
 		bt := BashToolDef(0, nil)
-		// child outlives the call AND the poll window below (a short sleep
-		// would exit on its own and mask a missing group kill); wait keeps
-		// bash alive until the timeout
+		// child outlives the call and the poll window below, a self-exiting
+		// short sleep would mask a missing group kill, wait keeps bash alive
 		args := mustMarshal(t, map[string]any{
 			"command": fmt.Sprintf("sleep 60 & echo $! > '%s'; wait", pidPath),
 		})
 		done := make(chan agent.ToolResult, 1)
 		go func() { done <- bt.Handler(ctx, args) }()
 
-		// the grandchild must die while the call is still pending — checking
-		// after the handler returns lets an orphan's natural expiry mask a
-		// missing kill (and a pipe-holding orphan delays that return anyway)
+		// the grandchild must die while the call is still pending, checking
+		// after the handler returns would let a pipe-holding orphan's natural
+		// expiry mask a missing kill
 		require.Eventually(t, func() bool {
 			data, err := os.ReadFile(pidPath)
 			if err != nil {

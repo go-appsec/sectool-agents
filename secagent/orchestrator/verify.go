@@ -12,7 +12,7 @@ import (
 // VerificationMaxSubsteps is the hard cap on verifier substeps per iteration.
 const VerificationMaxSubsteps = 6
 
-// verificationIdleRetries bounds consecutive no-op verifier drains; idle
+// verificationIdleRetries bounds consecutive no-op verifier drains, idle
 // re-prompts don't consume the VerificationMaxSubsteps cap.
 const verificationIdleRetries = 3
 
@@ -49,7 +49,7 @@ func RunVerificationPhase(ctx context.Context, verifier agent.Agent,
 			}
 			verifier.Query(prompt)
 		} else if idleStreak > 0 {
-			// initial compose is already installed; nudge only
+			// initial compose is already installed, nudge only
 			verifier.Query(BuildVerifierIdleRetryPrompt(verificationIdleRetries - idleStreak))
 		}
 		decisionsBefore := len(decisions.Findings) + len(decisions.Dismissals)
@@ -57,7 +57,7 @@ func RunVerificationPhase(ctx context.Context, verifier agent.Agent,
 			func(c context.Context) (agent.TurnSummary, error) { return verifier.Drain(c) },
 			PhaseRecover{
 				Compact: func() {
-					// substep 1 directive is the installed compose; substeps 2..N requeue the continue
+					// substep 1 directive is the installed compose, substeps 2..N requeue the continue
 					if substep > 1 {
 						verifier.Query(BuildVerifierContinuePrompt(
 							pending,
@@ -101,7 +101,7 @@ func RunVerificationPhase(ctx context.Context, verifier agent.Agent,
 			matchTier := MatchNone
 			if len(resolved) == 0 {
 				tierMatched, matchTier = MatchPendingCandidatesTiered(filed, pendingNow)
-				// only title+endpoint resolves implicitly; looser tiers stay
+				// only title+endpoint resolves implicitly, looser tiers stay
 				// pending for an explicit verdict
 				if matchTier.Terminal() {
 					resolved = tierMatched

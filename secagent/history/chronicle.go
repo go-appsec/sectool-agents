@@ -22,7 +22,7 @@ func NewChronicle(messages []agent.Message, iters []int) Chronicle {
 	return Chronicle{messages: messages, iters: iters}
 }
 
-// Messages returns the internal message slice; callers must not mutate it.
+// Messages returns the internal message slice. Callers must not mutate it.
 func (c *Chronicle) Messages() []agent.Message {
 	if c == nil {
 		return nil
@@ -77,7 +77,7 @@ func (c *Chronicle) ExtractAndAppend(a agent.Agent, iter int) {
 }
 
 // Compact repairs any iters/messages desync, then strips and stubs messages
-// older than keepRecentIters; returns stripped, stubbed, and repaired counts.
+// older than keepRecentIters. Returns stripped, stubbed, and repaired counts.
 func (c *Chronicle) Compact(currentIter, keepRecentIters int) (stripped, stubbed, repaired int) {
 	if c == nil || len(c.messages) == 0 || keepRecentIters < 1 {
 		return 0, 0, 0
@@ -115,7 +115,7 @@ func (c *Chronicle) syncIters() int {
 }
 
 // ApplySelfPrune repairs any iters/messages desync, then drops tool-call IDs
-// from the chronicle; returns dropped count.
+// from the chronicle. Returns dropped count.
 func (c *Chronicle) ApplySelfPrune(dropIDs []string) int {
 	if c == nil || len(dropIDs) == 0 || len(c.messages) == 0 {
 		return 0

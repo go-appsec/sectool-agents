@@ -42,13 +42,13 @@ func formatAutonomousRun(workerID int, turns []agent.TurnSummary, escalationReas
 	if len(turns) == 0 {
 		return fmt.Sprintf(
 			"### Worker %d\n(No autonomous turns this iteration. escalation_reason=%s)",
-			workerID, orDefault(escalationReason, "unknown"),
+			workerID, util.OrDefault(escalationReason, "unknown"),
 		)
 	}
 	var parts []string
 	parts = append(parts, fmt.Sprintf(
 		"### Worker %d — %d autonomous turn(s), escalated: %s",
-		workerID, len(turns), orDefault(escalationReason, "unknown"),
+		workerID, len(turns), util.OrDefault(escalationReason, "unknown"),
 	))
 	for i, s := range turns {
 		var names []string
@@ -106,7 +106,7 @@ func statusLine(iteration, maxIter, findings int) string {
 	return fmt.Sprintf("**Status:** iteration %d/%d, findings filed: %d", iteration, maxIter, findings)
 }
 
-// BuildVerifierPrompt returns the initial verifier substep prompt.reconSummary is included as a header when non-empty.
+// BuildVerifierPrompt returns the initial verifier substep prompt. reconSummary is included as a header when non-empty.
 func BuildVerifierPrompt(workers []*WorkerState, workerRuns map[int][]agent.TurnSummary,
 	pending []FindingCandidate, findingsSummary, reconSummary string, iteration, maxIter, findingsCount int) string {
 	var parts []string
@@ -198,7 +198,7 @@ func BuildPerWorkerDecisionPrompt(workerID int, w *WorkerState,
 	))
 	parts = append(parts, "", fmt.Sprintf(
 		"## Worker %s activity (escalation: %s, %d autonomous turn(s))",
-		idStr, orDefault(w.EscalationReason, "unknown"), len(turns),
+		idStr, util.OrDefault(w.EscalationReason, "unknown"), len(turns),
 	), "", formatAutonomousRun(workerID, turns, w.EscalationReason))
 	if peerSummary != "" {
 		parts = append(parts, "", "## Other alive workers (current angles, for coordination — do not duplicate)", "", peerSummary)

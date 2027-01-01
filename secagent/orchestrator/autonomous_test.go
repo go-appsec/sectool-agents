@@ -58,7 +58,7 @@ func TestRunWorkerUntilEscalation(t *testing.T) {
 				{ToolCalls: []agent.ToolCallRecord{{Name: "report_finding_candidate"}}},
 			},
 		}
-		// turnIdx 0 fires after the first Drain; pool must hold candidate
+		// turnIdx 0 fires after the first Drain, pool must hold candidate
 		// before the 2nd turn's report_finding_candidate is classified
 		fake.OnDrain = func(turnIdx int) {
 			if turnIdx == 0 {
@@ -139,7 +139,7 @@ func TestRunOneWorkerRecovery(t *testing.T) {
 		rs := newWorkerRunResult(w)
 		res := runOneWorker(t.Context(), w, rs, NewCandidatePool(), log)
 		assert.Empty(t, res.EscalationReason)
-		// the recovery re-Query never ran; the refire owns fresh state
+		// the recovery re-Query never ran, the refire owns fresh state
 		assert.Empty(t, fake.QueriedInputs)
 	})
 
@@ -209,7 +209,7 @@ func TestUpdateToolErrorSignatures(t *testing.T) {
 
 	t.Run("window_capped_to_max", func(t *testing.T) {
 		rs := &workerRunResult{}
-		// Populate 7 errors; only the last 5 should survive
+		// populate 7 errors, only the last 5 should survive
 		calls := make([]agent.ToolCallRecord, 7)
 		for i := range calls {
 			calls[i] = agent.ToolCallRecord{IsError: true, ResultSummary: string(rune('A' + i))}

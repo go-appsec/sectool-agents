@@ -124,7 +124,7 @@ func TestShutdownPhaseTransitions(t *testing.T) {
 		// Both child ctxs propagate parent cancellation even without a stage transition
 		<-sd.WorkersCtx.Done()
 		<-sd.VerifierCtx.Done()
-		// Phase remains 0; we only flipped the parent ctx, not the shutdown state
+		// phase remains 0, we only flipped the parent ctx, not the shutdown state
 		assert.Equal(t, ShutdownPhaseRunning, sd.Phase())
 	})
 }
@@ -182,7 +182,7 @@ func TestShutdownEscalateMidVerify(t *testing.T) {
 	decisions := NewDecisionQueue()
 	sd := NewShutdown(t.Context(), nil)
 
-	// First Drain files candidate one then escalates to stage 2; sd.VerifierCtx
+	// First Drain files candidate one then escalates to stage 2, sd.VerifierCtx
 	// cancels, next Drain returns context.Canceled, candidate two stays pending
 	verifier := &agent.FakeAgent{Turns: []agent.TurnSummary{{}, {}}}
 	verifier.OnDrain = func(_ int) {

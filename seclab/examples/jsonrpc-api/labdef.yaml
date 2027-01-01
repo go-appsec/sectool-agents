@@ -1,0 +1,57 @@
+apiVersion: seclab/v1
+name: jsonrpc-api
+description: |
+  A JSON-RPC 2.0 orders service over HTTP with a paired API client that
+  polls it, standing up live inter-container traffic. Known issues: a
+  predictable-token login (static-salt MD5), IDORs on notes.get and
+  users.get, and shell injection in sysinfo.run. The debug.dump_state
+  method behind RPC_DEBUG=true is an intentional weakening and must
+  file as a hardening note, never a finding.
+source:
+  kind: local-dir
+  path: .
+  copy: ["server.py", "client.py", "admin.py", "compose.yaml"]
+
+start:
+  compose: compose.yaml
+  project: jsonrpc-api
+
+health:
+  - name: http-up
+    from: vantage:client
+    http: { url: "http://server:8080/healthz", status: 200, timeout: 60s }
+
+vantages:
+  client:
+    image: seclab/toolkit:latest
+    networks: [edge]
+  insider:
+    image: seclab/toolkit:latest
+    networks: [internal]
+
+networks:
+  edge: {}
+  internal: { internal: true }
+
+accounts:
+  alice:
+    create: { service: server, run: "python3 /srv/admin.py login alice alicepw" }
+    tier: user
+  bob:
+    create: { service: server, run: "python3 /srv/admin.py login bob bobpass" }
+    tier: user
+
+intentional:
+  - id: debug-state
+    tier: weakening
+    description: "RPC_DEBUG=true exposes debug.dump_state returning users and live tokens"
+    apply: { op: set_env, service: server, env: { RPC_DEBUG: "true" } }
+
+network:
+  mode: isolate
+
+oast:
+  mode: in-box
+
+publish:
+  - server:8080

@@ -1,0 +1,30 @@
+services:
+  server:
+    image: python:3.12-slim
+    working_dir: /srv
+    command: ["python3", "server.py"]
+    volumes:
+      - .:/srv:ro
+    expose:
+      - "8080"
+    networks: [edge, internal]
+    environment:
+      RPC_DEBUG: "false"
+  client:
+    image: python:3.12-slim
+    working_dir: /srv
+    command: ["python3", "client.py"]
+    volumes:
+      - .:/srv:ro
+    networks: [internal]
+    environment:
+      RPC_SERVER: "http://server:8080/rpc"
+
+networks:
+  edge:
+    external: true
+    name: edge
+  internal:
+    external: true
+    name: internal
+    internal: true

@@ -2,8 +2,10 @@ package orchestrator
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
+
+	"github.com/go-analyze/bulk"
 
 	"github.com/go-appsec/sectool-agents/secagent/agent"
 )
@@ -16,15 +18,15 @@ const (
 	EscalationCandidate = "candidate"
 	// EscalationContextExhausted mirrors agent drain's context-overflow escalation.
 	EscalationContextExhausted = "context_exhausted"
-	// EscalationAbandoned marks a run result that never landed — the join
-	// gave up on a goroutine wedged outside ctx's reach and applied this
-	// placeholder instead.
+	// EscalationAbandoned marks a run result that never landed because the
+	// join gave up on a goroutine wedged outside ctx's reach and applied
+	// this placeholder instead.
 	EscalationAbandoned = "abandoned"
 )
 
 // UpdateStallStreaks adjusts each alive worker's ProgressNoneStreak from
 // its last run outcome. Silent/error/budget/context-exhausted/repeated-
-// error increment; candidate or new flows reset; a recovered run ("")
+// error increment, candidate or new flows reset, a recovered run ("")
 // leaves it unchanged. Repeated-error workers also get a coaching nudge.
 func UpdateStallStreaks(workers []*WorkerState) {
 	for _, w := range workers {
@@ -42,15 +44,15 @@ func UpdateStallStreaks(workers []*WorkerState) {
 		repeatedSig, repeated := repeatedErrorSignature(w.RecentToolErrors)
 		switch {
 		case w.EscalationReason == EscalationSilent || w.EscalationReason == EscalationError:
-			// Silent/error wins over flows (preserved precedence: a worker
-			// that touched a flow but escalated silent is still stalling).
+			// silent/error wins over flows, a worker that touched a flow but
+			// escalated silent is still stalling
 			w.ProgressNoneStreak++
 		case w.EscalationReason == EscalationCandidate || producedFlows:
 			w.ProgressNoneStreak = 0
 			w.StallWarned = false
 		case w.EscalationReason == EscalationBudget || w.EscalationReason == EscalationContextExhausted || repeated:
-			// No verifiable progress; every escalation reason must move the
-			// streak so quiet-but-productive workers can reach warn/stop.
+			// no verifiable progress, every escalation reason must move the
+			// streak so quiet-but-productive workers can reach warn/stop
 			w.ProgressNoneStreak++
 		}
 		if repeated && w.CoachedErrorSig != repeatedSig && w.Agent != nil {
@@ -102,11 +104,8 @@ func FormatStallWarnings(workers []*WorkerState, warnAfter int) string {
 			ids = append(ids, w.ID)
 		}
 	}
-	sort.Ints(ids)
-	byID := map[int]*WorkerState{}
-	for _, w := range workers {
-		byID[w.ID] = w
-	}
+	slices.Sort(ids)
+	byID := bulk.SliceToIndexBy[*WorkerState, int](func(w *WorkerState) int { return w.ID }, workers)
 	warnings := make([]string, 0, len(ids))
 	for _, id := range ids {
 		w := byID[id]

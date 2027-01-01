@@ -13,7 +13,7 @@ type IterationOutcome string
 
 const (
 	OutcomeFinding         IterationOutcome = "finding"          // candidate explicitly linked to a filed finding via SupersedesCandidateIDs
-	OutcomePossibleFinding IterationOutcome = "possible-finding" // filed finding heuristically matched the candidate but verifier did not link it; director should probe further
+	OutcomePossibleFinding IterationOutcome = "possible-finding" // filed finding heuristically matched the candidate but verifier did not link it, director should probe further
 	OutcomeDismissed       IterationOutcome = "dismissed"        // a candidate from this worker dismissed
 	OutcomeCandidate       IterationOutcome = "candidate"        // reported, still pending at iter end
 	OutcomeSilent          IterationOutcome = "silent"
@@ -44,7 +44,7 @@ type WorkerState struct {
 	ProgressNoneStreak int
 	StallWarned        bool
 	AutonomousBudget   int
-	// Run-produced state; written only via ApplyRunResult at join time,
+	// Run-produced state, written only via ApplyRunResult at join time,
 	// never by run goroutines.
 	EscalationReason string
 	AutonomousTurns  []agent.TurnSummary
@@ -53,13 +53,13 @@ type WorkerState struct {
 	// RecentToolErrors is a rolling window of recent tool-error signatures.
 	RecentToolErrors []string
 	// CoachedErrorSig is the last error signature for which coaching was
-	// injected; latches until the signature decays out of RecentToolErrors.
+	// injected, latches until the signature decays out of RecentToolErrors.
 	CoachedErrorSig string
 	// History is a ring buffer of per-iteration outcomes surfaced to the director.
 	History     [WorkerHistoryRing]IterationEntry
 	HistoryLen  int // 0..WorkerHistoryRing
 	HistoryHead int // next write index (mod WorkerHistoryRing)
-	// Self-prune drops buffered during Drain; drained at next decision phase.
+	// Self-prune drops buffered during Drain, drained at next decision phase.
 	pruneMu             sync.Mutex
 	pendingSelfPruneIDs []string
 }
@@ -86,7 +86,7 @@ func (w *WorkerState) DrainSelfPrunes() []string {
 }
 
 // ApplyRunResult merges one completed autonomous run's outputs into w.
-// Called on the controller goroutine at join time; run goroutines build
+// Called on the controller goroutine at join time. Run goroutines build
 // results privately and never mutate w directly.
 func (w *WorkerState) ApplyRunResult(res workerRunResult) {
 	w.EscalationReason = res.EscalationReason

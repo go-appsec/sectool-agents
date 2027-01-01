@@ -19,7 +19,7 @@ type AuxBudget struct {
 	skipped   int
 }
 
-// newAuxBudget returns a budget of n calls; n <= 0 falls back to defaultAuxCallBudget.
+// newAuxBudget returns a budget of n calls. n <= 0 falls back to defaultAuxCallBudget.
 func newAuxBudget(n int) *AuxBudget {
 	if n <= 0 {
 		n = defaultAuxCallBudget
@@ -27,7 +27,7 @@ func newAuxBudget(n int) *AuxBudget {
 	return &AuxBudget{remaining: n}
 }
 
-// Allow reports whether another aux call is budgeted; otherwise it records a skip.
+// Allow reports whether another aux call is budgeted. Otherwise it records a skip.
 func (b *AuxBudget) Allow() bool {
 	if b == nil {
 		return true

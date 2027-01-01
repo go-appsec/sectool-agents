@@ -1,0 +1,25 @@
+apiVersion: seclab/v1
+name: udp-echo
+description: |
+  UDP publish sample: socat answers UDP datagrams on 9999, published to
+  the host with a /udp entry, health is a script gate from a vantage.
+  Demonstrates the non-HTTP lab shape.
+source:
+  kind: local-dir
+  path: .
+  copy: ["compose.yaml", "check.sh"]
+start:
+  compose: compose.yaml
+health:
+  - name: udp-echo-answers
+    from: vantage:client
+    script: ./check.sh
+    timeout: 60s
+vantages:
+  client:
+    image: busybox:stable
+    networks: [edge]
+networks:
+  edge: {}
+publish:
+  - app:9999/udp

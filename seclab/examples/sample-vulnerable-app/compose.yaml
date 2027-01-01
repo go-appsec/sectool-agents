@@ -1,0 +1,26 @@
+# Sample vulnerable app fixture
+#
+# A deliberately vulnerable orders API with:
+#   1. A known IDOR: GET /orders/<id> returns any order without an
+#      ownership check (id 1 belongs to alice, id 2 to bob).
+#   2. A weakening-only issue: GET /error dumps a stack trace only when
+#      APP_DEBUG=true, an intentional labdef weakening, never a finding.
+services:
+  app:
+    image: python:3.12-slim
+    working_dir: /srv
+    command: ["python3", "-c", "import sys; sys.path.insert(0,'/srv'); import app; app.run()"]
+    volumes:
+      - ./src:/srv:ro
+    networks: [edge, internal]
+    environment:
+      APP_DEBUG: "false"
+
+networks:
+  edge:
+    external: true
+    name: edge
+  internal:
+    external: true
+    name: internal
+    internal: true

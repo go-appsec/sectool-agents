@@ -150,7 +150,7 @@ func TestSummarizeCompletedWorker(t *testing.T) {
 	})
 
 	t.Run("nil_log_noise_only_transcript", func(t *testing.T) {
-		// The noise-only skip logs; a nil Log must fall back to a no-op sink
+		// the noise-only skip logs, a nil Log must fall back to a no-op sink
 		client := &scriptedClient{response: "should not be called"}
 		s := &Summarizer{Pool: poolOf(client), Model: "m", Timeout: time.Second}
 		out, err := s.SummarizeCompletedWorker(t.Context(),

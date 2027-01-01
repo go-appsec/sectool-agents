@@ -13,3 +13,6 @@ jobs:
 
   go-tests:
     uses: ./.github/workflows/go-tests-workflow.yml
+
+  seclab-tests:
+    uses: ./.github/workflows/seclab-tests-workflow.yml

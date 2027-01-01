@@ -24,7 +24,7 @@ type OpenAIAgentConfig struct {
 	Pool             *ClientPool
 	MaxContext       int
 	PerToolTimeout   time.Duration // tool timeout, 0 defaults to 2m
-	MaxParallelTools int           // concurrent tool dispatch cap, <=1 is serial
+	MaxParallelTools int           // concurrent tool dispatch cap, 1 is serial, 0 defaults to 4
 	MaxTurnsPerAgent int           // model round cap per Drain
 	// KeepThinkTurns is the count of recent assistant messages that retain
 	// <think> blocks on replay. 0 strips all. Inline handler only.
@@ -46,7 +46,7 @@ type OpenAIAgentConfig struct {
 	// OnStepNotes receives repaired call IDs and dropped unmatched results.
 	OnStepNotes func(notes []string)
 	// OnFuzzyToolMatch fires when a tool-name lookup miss was recovered via fuzzy fallback.
-	// received is the model-emitted name; resolved is the registered name that ran.
+	// received is the model-emitted name. resolved is the registered name that ran.
 	OnFuzzyToolMatch func(received, resolved string)
 	// OnRequestStart fires before each request. attempt includes retries.
 	OnRequestStart func(attempt int)
@@ -83,7 +83,7 @@ type OpenAIAgent struct {
 	history *History
 	reg     atomic.Pointer[toolRegistry]
 	mu      sync.Mutex
-	drain   *drainHandle // cancel handle of the active Drain; nil when idle
+	drain   *drainHandle // cancel handle of the active Drain, nil when idle
 	// sleep overrides kernel retry backoff. Nil uses the default.
 	sleep func(ctx context.Context, d time.Duration) error
 }
@@ -197,7 +197,7 @@ func NewOpenAIAgent(cfg OpenAIAgentConfig) *OpenAIAgent {
 }
 
 // SetTools atomically replaces the tool registry. Safe to call during a
-// Drain; the next step's request and dispatch see the new tools.
+// Drain. The next step's request and dispatch see the new tools.
 func (a *OpenAIAgent) SetTools(defs []ToolDef) {
 	a.reg.Store(a.buildRegistry(defs))
 }

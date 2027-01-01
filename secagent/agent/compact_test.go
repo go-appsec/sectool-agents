@@ -224,8 +224,8 @@ func TestForceHardTruncate(t *testing.T) {
 	})
 }
 
-// Regression: ReplaceAll used to zero the token anchor mid-pass, flipping the estimate
-// basis so a nearly no-op pass could appear to reach the low-watermark target.
+// Regression guard: ReplaceAll must not reset the token anchor mid-pass, otherwise
+// a nearly no-op pass appears to reach the low-watermark target on a flipped basis.
 func TestCompactRemainder_AnchorBasis(t *testing.T) {
 	t.Parallel()
 
@@ -339,7 +339,7 @@ func TestCompactErrorsOnly(t *testing.T) {
 	})
 
 	t.Run("no_errors_noop", func(t *testing.T) {
-		// Big history but no error streaks, nothing for pass 0 to do
+		// big history but no error streaks, nothing to collapse
 		big := strings.Repeat("y", 3_000)
 		h := buildToolCallHistory(8192, big, 6)
 		report := CompactErrorsOnly(h, CompactionOptions{
@@ -518,9 +518,8 @@ func TestCompactRemainder(t *testing.T) {
 		assert.Less(t, report.After, report.Before)
 	})
 
-	// Regression: with the production wire shape the estimate already excludes think on
-	// assistants outside the keep-think tail, so stripping stored content there destroys
-	// chain-of-thought without saving any tokens.
+	// regression guard, the wire shape already excludes think outside the keep-think tail
+	// stripping stored content there destroys chain-of-thought without saving tokens
 	t.Run("wire_shape_skips_stale_strip", func(t *testing.T) {
 		const model = "compact-wire-stale"
 		big := strings.Repeat("x", 6_000)
@@ -554,9 +553,8 @@ func TestCompactRemainder(t *testing.T) {
 		}
 	})
 
-	// Assistants the wire still carries think on but that fall outside the keep window
-	// (tool-heavy turns shrink the message window below the think tail) are legitimate
-	// strip targets.
+	// assistants the wire still carries think on but outside the keep window
+	// (tool-heavy turns shrink the message window below the think tail) are strip targets
 	t.Run("wire_shape_strips_live_think", func(t *testing.T) {
 		const model = "compact-wire-live"
 		think := "< think>" + strings.Repeat("r", 6_000) + "< /think>answer"
@@ -625,9 +623,8 @@ func TestCompactRemainder(t *testing.T) {
 		assert.NotEmpty(t, report.PassesApplied)
 	})
 
-	// Regression: when the protected tail alone exceeds the high watermark every
-	// drop pass is a no-op and the agent wedged on repeated terminal errors. The
-	// last-resort tail-stub pass must stub tail tool results (pairing preserved).
+	// regression guard, when the protected tail alone exceeds the high watermark
+	// the last-resort tail-stub pass must stub tail tool results (pairing preserved)
 	t.Run("tail_stub_rescues_protected_tail", func(t *testing.T) {
 		big := strings.Repeat("x", 6_000)
 		h := NewHistory(1024)
@@ -690,8 +687,8 @@ func TestCompactRemainder(t *testing.T) {
 		}
 	})
 
-	// The tail-stub rescue is part of the hard-truncate fallback family; the
-	// fail-fast option must keep returning the overflow error.
+	// the tail-stub rescue is part of the hard-truncate fallback family
+	// the fail-fast option must keep returning the overflow error
 	t.Run("fail_fast_skips_tail_stub", func(t *testing.T) {
 		big := strings.Repeat("x", 6_000)
 		h := NewHistory(1024)
@@ -724,10 +721,9 @@ func TestCompactRemainder(t *testing.T) {
 		assertToolPairing(t, h.Snapshot())
 	})
 
-	// Regression for the in-place compaction race: the narrator reads an agent's
-	// history (Snapshot/EstimateTokens, both locked) while CompactRemainder runs
-	// its in-place passes. Fails under -race if the passes mutate the live
-	// backing array without the lock.
+	// Regression guard for the in-place compaction race, narrator readers (Snapshot
+	// and EstimateTokens) run while CompactRemainder mutates history in place. Fails
+	// under -race if the passes mutate the live backing array without the lock.
 	t.Run("concurrent_readers_race", func(t *testing.T) {
 		big := strings.Repeat("x", 6_000)
 		h := buildFattyHistory(8192, big)

@@ -75,7 +75,7 @@ Up to %d concurrent workers. Each worker owns a narrow, mutually-exclusive slice
 
 // workerBashNote is appended to both director prompts when --allow-bash
 // grants workers the bash tool, so directives can lean on it. Directors hold
-// no bash tool themselves — shell work is delegated to a worker.
+// no bash tool themselves, shell work is delegated to a worker.
 const workerBashNote = `
 
 ## Worker shell access

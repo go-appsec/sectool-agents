@@ -7,12 +7,12 @@ import (
 
 // PhaseRecover holds optional hooks for one-shot phase recovery.
 type PhaseRecover struct {
-	Compact     func()          // optional; runs between attempts
-	OnExhausted func(err error) // optional; runs after final failure
+	Compact     func()          // optional, runs between attempts
+	OnExhausted func(err error) // optional, runs after final failure
 }
 
-// RunPhaseAttempt runs attempt with one-shot recovery via policy. Context errors propagate immediately;
-// other errors trigger Compact then a retry, with OnExhausted called on second failure.
+// RunPhaseAttempt runs attempt with one-shot recovery via policy. Context errors propagate immediately.
+// Other errors trigger Compact then a retry, with OnExhausted called on second failure.
 func RunPhaseAttempt[T any](ctx context.Context, attempt func(context.Context) (T, error),
 	policy PhaseRecover, log *Logger, phase string) (T, error) {
 	out, err := attempt(ctx)

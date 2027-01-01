@@ -73,3 +73,36 @@ func Slugify(text string) string {
 	t = slugDashes.ReplaceAllString(t, "-")
 	return strings.Trim(t, "-")
 }
+
+// OrDefault returns def when s is empty.
+func OrDefault(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+// FirstLine returns the first non-blank line across choices in order,
+// trimmed. "" when every choice is blank.
+func FirstLine(choices ...string) string {
+	for _, c := range choices {
+		for _, line := range strings.Split(c, "\n") {
+			if trimmed := strings.TrimSpace(line); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	return ""
+}
+
+// LastLine returns the last non-blank line of s, trimmed. "" when s is
+// blank.
+func LastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(lines[i]); line != "" {
+			return line
+		}
+	}
+	return ""
+}

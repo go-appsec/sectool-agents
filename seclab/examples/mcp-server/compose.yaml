@@ -1,0 +1,17 @@
+services:
+  mcp:
+    image: python:3.12-slim
+    working_dir: /srv
+    command: ["python3", "mcp_server.py"]
+    volumes:
+      - .:/srv:ro
+    expose:
+      - "9000"
+    networks: [edge]
+    environment:
+      MCP_DEBUG_TOOLS: "false"
+
+networks:
+  edge:
+    external: true
+    name: edge

@@ -224,8 +224,8 @@ func TestCollapseSameToolErrorStreaks(t *testing.T) {
 	})
 
 	t.Run("parallel_strict_semantics", func(t *testing.T) {
-		// Assistant calls X and Y in parallel; both error. Next turn errors X again. The "next tool result"
-		// after t1 is t2 (different tool name) so t1 is NOT collapsed even though a later same-tool error exists.
+		// assistant calls X and Y in parallel, both error, next turn errors X again
+		// the next tool result after t1 is t2 (different tool) so t1 is NOT collapsed
 		in := []Message{
 			{Role: RoleAssistant, Content: "parallel", ToolCalls: []ToolCall{
 				{ID: "t1"}, {ID: "t2"},
@@ -253,8 +253,8 @@ func TestCollapseSameToolErrorStreaks(t *testing.T) {
 	})
 
 	t.Run("collapses_within_parallel", func(t *testing.T) {
-		// Single assistant turn calls tool X twice in parallel; both error
-		// First result's "next" finds the second (same tool, error) and collapses
+		// single assistant turn calls tool X twice in parallel, both error
+		// first result's "next" finds the second (same tool, error) and collapses
 		in := []Message{
 			{Role: RoleAssistant, Content: "parallel x", ToolCalls: []ToolCall{
 				{ID: "t1"}, {ID: "t2"},

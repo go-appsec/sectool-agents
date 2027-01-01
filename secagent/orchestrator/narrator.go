@@ -4,17 +4,18 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/go-analyze/bulk"
+
 	"github.com/go-appsec/sectool-agents/secagent/agent"
 	"github.com/go-appsec/sectool-agents/secagent/history"
 )
 
-// narratorSystemPrompt avoids word-count constraints; reasoning models echo them in output.
+// narratorSystemPrompt avoids word-count constraints because reasoning models echo them in output.
 const narratorSystemPrompt = `You narrate autonomous security-testing agent activity to a human operator.
 Provide a single concise and clearly worded sentence as a description of the activity shown here.`
 
@@ -44,12 +45,12 @@ const narratorMaxTokens = 20000
 
 // NarratorConfig tunes when and how the Narrator fires.
 type NarratorConfig struct {
-	Interval   time.Duration // minimum time between fires; 0 disables.
+	Interval   time.Duration // minimum time between fires, 0 disables
 	Model      string        // log model ID.
 	Pool       *agent.ClientPool
-	CallBudget time.Duration          // per-summary call timeout; 0 defaults to 5m.
+	CallBudget time.Duration          // per-summary call timeout, 0 defaults to 5m
 	Summarizer agent.ReasoningHandler // nil defaults to the inline handler.
-	// Parent context for in-flight summary calls; nil defaults to Background.
+	// Parent context for in-flight summary calls, nil defaults to Background.
 	Parent context.Context
 }
 
@@ -71,13 +72,13 @@ type Narrator struct {
 	// lastSummaries holds up to agentSummaryHistoryCap prior per-agent summary lines, most recent first.
 	lastSummaries map[string][]string
 	// lastNarrationHistoryID is the per-agent cursor at the last message
-	// included in a successful narration; 0 means none yet.
+	// included in a successful narration, 0 means none yet.
 	lastNarrationHistoryID map[string]uint64
 
 	wg sync.WaitGroup
 	// armed gates firing until a substantive event arrives (sticky).
 	armed bool
-	// inFlight reports whether a firing goroutine is running; concurrent
+	// inFlight reports whether a firing goroutine is running, concurrent
 	// triggers coalesce into its drain loop instead of spawning duplicates.
 	inFlight bool
 
@@ -222,10 +223,9 @@ func (n *Narrator) TriggerNow(ctx context.Context) {
 }
 
 // fire snapshots the buffer and spawns a firing goroutine when the armed and
-// min-event gates pass, bypassing the cadence gate when force. The gates,
-// snapshot, wait-group add, and closed check are atomic under n.mu so no Add
-// can race Close's Wait. At most one firing runs at a time; concurrent
-// callers coalesce, and events buffered during a firing drain when it ends.
+// min-event gates pass, bypassing the cadence gate when force. At most one
+// firing runs at a time, concurrent callers coalesce, and events buffered
+// during a firing drain when it ends.
 func (n *Narrator) fire(ctx context.Context, force bool) {
 	n.mu.Lock()
 	if n.closed || n.inFlight || !n.armed || len(n.buf) < narratorMinEvents ||
@@ -260,8 +260,8 @@ func (n *Narrator) fire(ctx context.Context, force bool) {
 }
 
 // runSummary concurrently dispatches one orchestrator-level summary and one per-active-agent summary
-// under a shared timeout. Pool capacity gates real concurrency; surplus calls queue at Acquire.
-// Reports whether the orchestrator summary succeeded; on failure its events are re-queued for a later retry.
+// under a shared timeout. Pool capacity gates real concurrency, surplus calls queue at Acquire.
+// Reports whether the orchestrator summary succeeded. On failure its events are re-queued for a later retry.
 func (n *Narrator) runSummary(ctx context.Context, events []narratorEvent) bool {
 	sctx, cancel := context.WithTimeout(ctx, n.cfg.CallBudget)
 	defer cancel()
@@ -315,7 +315,7 @@ func (n *Narrator) requeueEvents(events []narratorEvent) {
 }
 
 // runOrchestratorSummary dispatches one orchestrator-level narration call.
-// Reports success; on failure the events are re-queued for a later retry.
+// Reports success. On failure the events are re-queued for a later retry.
 func (n *Narrator) runOrchestratorSummary(ctx context.Context, events []narratorEvent) bool {
 	body := buildNarratorPrompt(events)
 	var resp agent.ChatResponse
@@ -543,14 +543,9 @@ func writeEventsBlock(b *strings.Builder, events []narratorEvent) {
 		if v, ok := e.fields["worker_id"]; ok {
 			_, _ = fmt.Fprintf(b, " worker_id=%s", formatPrettyValue(v))
 		}
-		keys := make([]string, 0, len(e.fields))
-		for k := range e.fields {
-			if k == "role" || k == "worker_id" {
-				continue
-			}
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
+		keys := bulk.SliceFilter(func(k string) bool { return k != "role" && k != "worker_id" },
+			bulk.MapKeysSlice(e.fields))
+		slices.Sort(keys)
 		for _, k := range keys {
 			_, _ = fmt.Fprintf(b, " %s=%s", k, formatPrettyValue(e.fields[k]))
 		}

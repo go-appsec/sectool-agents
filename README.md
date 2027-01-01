@@ -27,6 +27,7 @@ See the individual agent READMEs for any additional language / runtime prerequis
 |-------|----------|---------|------|
 | [`secagent/`](secagent/) | Go | OpenAI-compatible chat completions (OpenAI, vLLM, llama.cpp, LM Studio, OpenRouter, …) | Endpoint-specific API key (or none for local) |
 | [`claude-controller/`](claude-controller/) | Python | Claude Agent SDK | Claude Code OAuth (uses your `claude` CLI session) |
+| [`seclab/`](seclab/) | Go | OpenAI-compatible chat completions (same endpoint options as `secagent`) | Endpoint-specific API key (or none for local) |
 
 ### [`secagent/`](secagent/)
 
@@ -55,6 +56,20 @@ Use `claude-controller` if:
 - You want to expand coverage alongside manual testing, running the agent in the background while you focus elsewhere.
 
 See [`claude-controller/README.md`](claude-controller/README.md) for installation, flag reference, phase mechanics, and test instructions.
+
+### [`seclab/`](seclab/)
+
+[![Vibe-Scale 4.0(V2|U2|T1): Vibed code with gaps](https://img.shields.io/badge/Vibe--Scale%204.0(V2%7CU2%7CT1)-Vibed%20code%20with%20gaps-ff7f0e)](https://github.com/vibesdk/vibe-scale/blob/main/README.md)
+
+A virtualized testing harness built on `secagent`. You describe the application, how to stand it up locally, and what to test. The harness provisions it inside a disposable QEMU lab VM running docker, then runs the workers + verifier + director loop against it from multiple vantages (client-facing and inside the lab network). Because the harness owns the environment lifecycle, agents can test destructively, recreate the lab from a clean state, and reconfigure the app in deliberately weakened ways to reach deeper attack surface without filing that setup as a finding.
+
+Use `seclab` if:
+
+- Your application is local or easy to run in a container, including shapes a proxy-only setup cannot reach.
+- You want long-running, low-attention runs: slower per-iteration, but more permutation testing with less human involvement.
+- You want more dangerous or destructive testing.
+
+See [`seclab/README.md`](seclab/README.md) for installation, flag reference, and other details.
 
 ## Shared architecture
 

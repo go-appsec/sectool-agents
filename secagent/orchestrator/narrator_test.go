@@ -22,14 +22,13 @@ import (
 type scriptedClient struct {
 	mu    sync.Mutex
 	calls int32
-	// inFlight and peak track concurrency level so tests can assert serialization.
+	// inFlight and peak track concurrency for serialization assertions
 	inFlight int32
 	peak     int32
 	response string
 	err      error
 	gate     chan struct{} // if non-nil, each call blocks on it
-	// requests captures every incoming ChatRequest so tests can assert what
-	// params (reasoning_effort, chat_template_kwargs, max_tokens) were sent.
+	// requests captures every ChatRequest for assertions on sent params
 	requests []agent.ChatRequest
 }
 
@@ -85,11 +84,9 @@ func waitForCalls(t *testing.T, calls *int32, want int32) {
 	}, 2*time.Second, time.Millisecond)
 }
 
-// waitForLog polls the captured mirror buffer until it contains want. Unlike
-// waitForCalls (which observes call ENTRY), the narration log line is written
-// only after a firing commits its prior-summary ring and history cursor, so it
-// is the correct barrier before a follow-up firing depends on that state. Reads
-// under the logger mutex since narration goroutines write the buffer concurrently.
+// waitForLog polls the captured mirror buffer until it contains want. Use it
+// instead of waitForCalls when a follow-up firing depends on committed
+// narration state.
 func waitForLog(t *testing.T, l *Logger, buf *bytes.Buffer, want string) {
 	t.Helper()
 
@@ -116,7 +113,7 @@ func TestNarratorLifecycle(t *testing.T) {
 		n.TriggerNow(t.Context())
 		waitForLog(t, l, buf, "orchestrator: error")
 
-		// Failed batch must survive in the buffer, not be discarded.
+		// failed batch survives in the buffer, not discarded
 		require.Eventually(t, func() bool {
 			n.mu.Lock()
 			defer n.mu.Unlock()
@@ -191,7 +188,7 @@ func TestNarratorLifecycle(t *testing.T) {
 		n.Close()
 		_ = l.Close()
 
-		// Eight concurrent triggers produce one firing plus one drain, all serialized.
+		// eight concurrent triggers produce one firing plus one drain, all serialized
 		assert.Equal(t, int32(2), atomic.LoadInt32(&client.calls))
 		assert.Equal(t, int32(1), atomic.LoadInt32(&client.peak))
 	})
@@ -221,7 +218,7 @@ func TestNarratorLifecycle(t *testing.T) {
 		wg.Wait()
 		_ = l.Close()
 
-		// Close must not return while a summary goroutine is still running.
+		// Close waits for in-flight summary goroutines
 		assert.Equal(t, int32(0), atomic.LoadInt32(&client.inFlight))
 	})
 }
@@ -326,7 +323,7 @@ func TestNarrator(t *testing.T) {
 		recordSubstantiveEvents(n, narratorMinEvents-1)
 		n.TriggerNow(t.Context())
 		// TriggerNow short-circuits synchronously when below threshold,
-		// no goroutine spawned, so the buf inspection is race-free.
+		// no goroutine spawned, so the buf inspection is race-free
 		n.mu.Lock()
 		bufLen := len(n.buf)
 		n.mu.Unlock()
@@ -369,8 +366,8 @@ func TestNarrator(t *testing.T) {
 		n.Close()
 		_ = l.Close()
 
-		// Firings 2/3/4 coalesce into firing #1's drain loop, so the buffered
-		// events are narrated by exactly one follow-up call, never concurrent.
+		// firings 2/3/4 coalesce into firing #1's drain loop, buffered events
+		// are narrated by exactly one follow-up call, never concurrent
 		assert.Equal(t, int32(2), atomic.LoadInt32(&client.calls))
 		assert.Equal(t, int32(1), atomic.LoadInt32(&client.peak))
 	})
@@ -419,7 +416,7 @@ func TestNarrator(t *testing.T) {
 		l, _, _ := newCapturedLogger(t)
 		n := NewNarrator(NarratorConfig{
 			Interval: time.Millisecond, Model: "m", Pool: poolOf(client),
-			CallBudget: time.Minute, // generous; we want to prove cancel, not timeout
+			CallBudget: time.Minute, // generous, we want to prove cancel, not timeout
 			Parent:     parentCtx,
 		}, l)
 		require.NotNil(t, n)
@@ -520,7 +517,7 @@ func TestNarratorContent(t *testing.T) {
 	t.Parallel()
 
 	t.Run("empty_response_logs_empty", func(t *testing.T) {
-		// empty-after-strip: JSON file captures "empty" for diagnostics; stderr stays clean
+		// empty-after-strip, JSON file captures "empty" for diagnostics and stderr stays clean
 		client := &scriptedClient{response: "<think>plan</think>"}
 		l, path, buf := newCapturedLogger(t)
 		n := NewNarrator(NarratorConfig{
@@ -559,7 +556,7 @@ func TestNarratorContent(t *testing.T) {
 	})
 
 	t.Run("reasoning_extraction", func(t *testing.T) {
-		// build returns the pool + a *int32 the test passes to waitForCalls;
+		// build returns the pool and a *int32 the test passes to waitForCalls,
 		// both client types track call counts but live behind agent.ChatClient
 		cases := []struct {
 			name           string
@@ -843,8 +840,8 @@ func TestNarratorAgentNarrationFlow(t *testing.T) {
 
 		recordSubstantiveEvents(n, narratorMinEvents)
 		n.TriggerNow(t.Context())
-		// Wait for the first firing to commit its summary + cursor, not just enter
-		// the call; the second firing reads that state to build its prompt.
+		// wait for the first firing to commit its summary + cursor, not just enter
+		// the call, the second firing reads that state to build its prompt
 		waitForLog(t, l, buf, "worker-1:")
 
 		appendAssistantMessage(a, "newer probe of /api/v2")

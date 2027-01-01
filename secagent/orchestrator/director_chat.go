@@ -75,7 +75,7 @@ func (c *DirectorChat) ApplyWorkerSelfPrune(workerID int, dropIDs []string) int 
 	if workerID <= 0 || len(dropIDs) == 0 {
 		return 0
 	}
-	// parallel-slice invariant; a drift would index Meta out of range below
+	// parallel-slice invariant, a drift would index Meta out of range below
 	if len(c.Meta) != len(c.Messages) {
 		return 0
 	}

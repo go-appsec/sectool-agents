@@ -376,7 +376,7 @@ func TestRunVerificationPhase(t *testing.T) {
 	})
 
 	t.Run("idle_drains_do_not_consume_cap", func(t *testing.T) {
-		// prose-only drains are re-prompted for free; the productive turn still lands
+		// prose-only drains are re-prompted for free, the productive turn still lands
 		writer := newTestFindingWriter(t, t.TempDir())
 		candidates := NewCandidatePool()
 		c1 := candidates.Add(AddInput{
@@ -514,7 +514,7 @@ func TestRunVerificationPhase(t *testing.T) {
 	})
 
 	t.Run("llm_wedge_leaves_candidate_pending", func(t *testing.T) {
-		// Pure LLM-side wedge (drain errors twice). The next iteration's fresh-compose gives it a clean shot.
+		// pure LLM-side wedge, drain errors twice and the next fresh-compose gets a clean shot
 		writer := newTestFindingWriter(t, t.TempDir())
 		candidates := NewCandidatePool()
 		c1 := candidates.Add(AddInput{
