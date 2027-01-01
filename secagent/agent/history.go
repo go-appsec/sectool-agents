@@ -22,9 +22,9 @@ type Message struct {
 	ToolName         string     // tool only, populated at append for compaction stubs
 	Summary120       string     // tool only, first 120 chars of raw content at append
 	// IsError marks a tool result whose dispatch recorded an error. Set at
-	// dispatch time; the single source of truth for error classification.
+	// dispatch time. The single source of truth for error classification.
 	IsError bool
-	// IsRepairError marks a tool-result from RepairToolArgs failure. Compaction pass 2 skips these
+	// IsRepairError marks a tool-result from RepairToolArgs failure. The tool-stub compaction pass skips these
 	// so the model doesn't repeat the malformed call after the error context is removed.
 	IsRepairError bool
 }
@@ -42,7 +42,7 @@ func (m Message) IsErrorResult() bool {
 type History struct {
 	mu       sync.Mutex
 	messages []Message
-	// model scopes the token calibration; wireShape maps stored messages to
+	// model scopes the token calibration, wireShape maps stored messages to
 	// the shape sent on the wire before estimation (nil keeps stored shape).
 	model            string
 	wireShape        func([]Message) []Message
@@ -56,7 +56,7 @@ type History struct {
 	// iterStartID is the HistoryID watermark recorded at iter start.
 	// Iter content = messages with HistoryID > iterStartID.
 	iterStartID uint64
-	// version bumps on every mutation; guards compaction write-backs
+	// version bumps on every mutation, guards compaction write-backs
 	// via ReplaceAllIfUnchanged.
 	version uint64
 }
@@ -77,7 +77,7 @@ func NewHistory(maxContext int) *History {
 
 // NewHistoryForModel returns an empty History with the given context ceiling and model-scoped
 // token calibration. wireShape optionally maps stored messages to their wire shape before
-// estimation; nil keeps the stored shape.
+// estimation, nil keeps the stored shape.
 func NewHistoryForModel(maxContext int, model string, wireShape func([]Message) []Message) *History {
 	if maxContext <= 0 {
 		maxContext = 32768
@@ -124,7 +124,7 @@ func (h *History) EffectiveMaxContext() int {
 }
 
 // ShrinkEffectiveMaxOnRejection lowers the effective context ceiling using
-// estimateAtRejection; only shrinks, never grows.
+// estimateAtRejection. Only shrinks, never grows.
 func (h *History) ShrinkEffectiveMaxOnRejection(estimateAtRejection int) {
 	if estimateAtRejection <= 0 {
 		return
@@ -172,7 +172,7 @@ func (h *History) Model() string {
 	return h.model
 }
 
-// NextID returns the HistoryID watermark; messages appended later carry higher IDs.
+// NextID returns the HistoryID watermark, messages appended later carry higher IDs.
 func (h *History) NextID() uint64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -234,7 +234,7 @@ func (h *History) WireView(msgs []Message) []Message {
 
 // ReplaceAll replaces the message slice with msgs and re-bases the token anchor onto the
 // replacement, so estimates stay on one accounting basis across the swap. Preserves the
-// iteration watermark; use ResetIterationBoundary when the swap should also end the current
+// iteration watermark. Use ResetIterationBoundary when the swap should also end the current
 // iteration.
 func (h *History) ReplaceAll(msgs []Message) {
 	h.mu.Lock()

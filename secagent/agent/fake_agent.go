@@ -8,11 +8,11 @@ import (
 )
 
 // FakeAgent is a scripted Agent for tests. Each Drain pops the next
-// configured TurnSummary in order; Query appends the content to QueriedInputs.
+// configured TurnSummary in order. Query appends the content to QueriedInputs.
 type FakeAgent struct {
 	mu            sync.Mutex
 	Turns         []TurnSummary // scripted sequence consumed in order
-	Errors        []error       // per-turn errors; len may be < len(Turns)
+	Errors        []error       // per-turn errors, len may be < len(Turns)
 	QueriedInputs []string
 	Tools         []ToolDef
 	ContextTokens int
@@ -35,8 +35,8 @@ type FakeAgent struct {
 	// BoundaryCalls counts MarkIterationBoundary invocations so tests can
 	// assert "exactly one boundary mark per iter per agent" semantics.
 	BoundaryCalls int
-	// LastBoundaryID is the HistoryID watermark IterationBoundaryID() returns. Tests may set it directly;
-	// values map 1:1 to legacy index semantics because Snapshot() assigns HistoryID = i+1 per message.
+	// LastBoundaryID is the HistoryID watermark IterationBoundaryID() returns. Tests may set it directly.
+	// Values map 1:1 to index semantics because Snapshot() assigns HistoryID = i+1 per message.
 	LastBoundaryID uint64
 	// SnapshotMessages, when non-nil, is what Snapshot() returns. Lets tests script a synthetic
 	// chat history for chronicle-extraction assertions without driving a full Drain sequence.
@@ -163,7 +163,7 @@ func (f *FakeAgent) ContextUsage() (int, int) {
 	return f.ContextTokens, f.ContextMax
 }
 
-// EffectiveContextUsage returns the same values as ContextUsage; FakeAgent has no separate effective ceiling.
+// EffectiveContextUsage returns the same values as ContextUsage. FakeAgent has no separate effective ceiling.
 func (f *FakeAgent) EffectiveContextUsage() (int, int) {
 	return f.ContextUsage()
 }
@@ -193,10 +193,10 @@ func (f *FakeAgent) SnapshotSinceID(id uint64) []Message {
 	return snap[start:]
 }
 
-// SetOnSelfPruneApplied is a no-op; FakeAgent has no compactor.
+// SetOnSelfPruneApplied is a no-op because FakeAgent has no compactor.
 func (f *FakeAgent) SetOnSelfPruneApplied(func(droppedIDs []string)) {}
 
-// SummarizeStatus returns an empty line; FakeAgent has no LLM backend.
+// SummarizeStatus returns an empty line because FakeAgent has no LLM backend.
 func (f *FakeAgent) SummarizeStatus(context.Context, int) (string, error) {
 	return "", nil
 }

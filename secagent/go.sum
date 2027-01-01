@@ -10,8 +10,8 @@ github.com/google/jsonschema-go v0.4.2 h1:tmrUohrwoLZZS/P3x7ex0WAVknEkBZM46iALbc
 github.com/google/jsonschema-go v0.4.2/go.mod h1:r5quNTdLOYEz95Ru18zA0ydNbBuYoo9tgaYcxEYhJVE=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
-github.com/jentfoo/ajent/llm v0.0.1 h1:NwIiq2zqde/J9CthGl+Cz6ItBNOYg8eDZybz63a+RTs=
-github.com/jentfoo/ajent/llm v0.0.1/go.mod h1:R3BvHCvZXTHupzvkMu7owHS7wMqh2Bt+VM6+JRNTmFU=
+github.com/jentfoo/ajent/llm v0.0.3 h1:lJKL/cNB+NOK38LtOEHqt8zVsL6yI/eCYK4mz0KufIw=
+github.com/jentfoo/ajent/llm v0.0.3/go.mod h1:R3BvHCvZXTHupzvkMu7owHS7wMqh2Bt+VM6+JRNTmFU=
 github.com/kr/pretty v0.3.1 h1:flRD4NNwYAUpkphVc1HcthR4KEIFJ65n8Mw5qdRn3LE=
 github.com/kr/pretty v0.3.1/go.mod h1:hoEshYVHaxMs3cyo3Yncou5ZscifuDolrwPKZanG3xk=
 github.com/kr/text v0.2.0 h1:5Nx0Ya0ZqY2ygV366QzturHI13Jq95ApcVaJBhpS+AY=

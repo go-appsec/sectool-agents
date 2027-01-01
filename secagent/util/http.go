@@ -25,7 +25,7 @@ func (t uaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // sharedHTTPTransport is reused across every secagent HTTP client so connection
-// pooling works as a single pool and any future Transport tuning lands once.
+// pooling works as a single pool and Transport tuning lands in one place.
 var sharedHTTPTransport = uaTransport{base: &http.Transport{
 	Proxy: http.ProxyFromEnvironment,
 	DialContext: (&net.Dialer{
@@ -48,7 +48,7 @@ func noFollowRedirects(_ *http.Request, _ []*http.Request) error {
 }
 
 // HTTPClient is the package-shared HTTP client. Callers control deadlines via
-// context.Context; no whole-request Timeout is set so streaming reads aren't
+// context.Context. No whole-request Timeout is set so streaming reads aren't
 // killed mid-response. Redirects are surfaced rather than followed.
 var HTTPClient = &http.Client{
 	Transport:     sharedHTTPTransport,

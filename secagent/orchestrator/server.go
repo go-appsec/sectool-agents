@@ -19,7 +19,7 @@ type SectoolServer struct {
 	Cmd     *exec.Cmd
 	LogFile *os.File
 	URL     string
-	// waitCh is closed once Cmd has been reaped; non-nil for spawned children.
+	// waitCh is closed once Cmd has been reaped, non-nil for spawned children.
 	waitCh chan struct{}
 }
 
@@ -111,7 +111,7 @@ func MCPReachable(ctx context.Context, mcpPort int) bool {
 
 // mcpReady reports whether url is serving the sectool MCP endpoint within readinessProbeTimeout.
 // The streamable endpoint answers a GET with 200 (SSE stream) or 405 (no GET
-// stream); any other status means something else owns the port.
+// stream). Any other status means something else owns the port.
 func mcpReady(ctx context.Context, url string) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, readinessProbeTimeout)
 	defer cancel()

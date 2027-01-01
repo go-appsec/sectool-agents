@@ -110,3 +110,18 @@ func TestSlugify(t *testing.T) {
 		})
 	}
 }
+
+func TestFirstLine(t *testing.T) {
+	t.Parallel()
+
+	assert.Empty(t, FirstLine("", "  \n "))
+	assert.Equal(t, "one", FirstLine("\n  one  \ntwo"))
+	assert.Equal(t, "fallback", FirstLine("", "fallback\nx"), "the first non-blank choice wins")
+}
+
+func TestLastLine(t *testing.T) {
+	t.Parallel()
+
+	assert.Empty(t, LastLine("  \n "))
+	assert.Equal(t, "last", LastLine("first\n last \n"))
+}

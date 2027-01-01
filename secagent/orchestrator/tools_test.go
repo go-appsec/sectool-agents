@@ -128,9 +128,8 @@ func TestWorkerToolDefs(t *testing.T) {
 	})
 
 	t.Run("admits_similar_title_when_no_reviewer", func(t *testing.T) {
-		// Without a CandidateDedupReviewer the deterministic MatchesFiled
-		// fallback only short-circuits exact slug+endpoint matches.
-		// Similar titles route to the verifier-side dedup pipeline instead.
+		// without a CandidateDedupReviewer the MatchesFiled fallback only short-circuits
+		// exact slug+endpoint matches, similar titles go to the verifier dedup pipeline
 		pool := NewCandidatePool()
 		writer := newTestFindingWriter(t, t.TempDir())
 		_, err := writer.Write(FindingFiled{
@@ -208,7 +207,7 @@ func TestWorkerToolDefs(t *testing.T) {
 	t.Run("duplicate_rejects_with_cite", func(t *testing.T) {
 		pool := NewCandidatePool()
 		writer := primeWriter(t)
-		// matched filename will be the only finding's filename
+		// matched filename is the only finding's filename
 		var matchedName string
 		for _, d := range writer.Digests() {
 			matchedName = d.Filename

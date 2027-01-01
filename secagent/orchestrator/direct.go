@@ -22,8 +22,8 @@ import (
 type FireWorkerFunc func(ctx context.Context, w *WorkerState) (joinFn WorkerJoinFunc)
 
 // WorkerJoinFunc blocks for one fired run's result. ok is false when the
-// wait was abandoned — the run or caller context fired without a result
-// landing — and the returned result is an abandoned placeholder.
+// wait was abandoned (the run or caller context fired without a result
+// landing) and the returned result is an abandoned placeholder.
 type WorkerJoinFunc func(ctx context.Context) (workerRunResult, bool)
 
 // workerRun pairs a fired run's join with its worker so joining also applies
@@ -34,7 +34,7 @@ type workerRun struct {
 }
 
 // joinAndApply waits for the run result and applies it to the worker.
-// ok is false when the join was abandoned; the placeholder result is
+// ok is false when the join was abandoned. The placeholder result is
 // applied anyway so worker state stays coherent for teardown paths.
 func (r workerRun) joinAndApply(ctx context.Context) ([]agent.TurnSummary, bool) {
 	res, ok := r.join(ctx)
@@ -152,7 +152,7 @@ func RunDecisionPhase(
 				log.Log("decision", "phase aborted", map[string]any{"err": ctx.Err().Error()})
 				break
 			}
-			// no decision recorded; default-continue so the directive isn't lost
+			// no decision recorded, default-continue so the directive isn't lost
 			log.Log("decision", "no-decision-defaulting-to-continue", map[string]any{
 				"worker_id": w.ID,
 			})
@@ -319,13 +319,13 @@ func RunSynthesisPhase(ctx context.Context, in SynthesisPhaseInput, log *Logger)
 	closed := in.Decisions.HasDirectionDone || in.Decisions.HasEndRun
 	if !closed {
 		if ctx.Err() != nil {
-			// Shutdown was requested mid-drain.
-			// Don't auto-close; the controller is exiting and the next-iter loop check will break anyway
+			// shutdown requested mid-drain, don't auto-close because the
+			// controller is exiting and the next-iter loop check breaks anyway
 			log.Log("synthesis", "phase aborted", map[string]any{"err": ctx.Err().Error()})
 			return false
 		}
-		// The synthesis call didn't close the phase
-		// Auto-close so the controller doesn't wedge; director_done is the safe default
+		// the synthesis call didn't close the phase, auto-close so the
+		// controller doesn't wedge, director_done is the safe default
 		in.Decisions.SetDirectionDone("auto: synthesis did not call direction_done")
 		log.Log("synthesis", "auto-direction-done", nil)
 	}

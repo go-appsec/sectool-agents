@@ -89,8 +89,8 @@ var ErrDrainInterrupted = errors.New("drain interrupted")
 //
 // Concurrency contract: at most one Drain runs per agent at a time.
 // Interrupt and ReplaceHistory are safe to call concurrently with an
-// in-flight Drain (both cancel it; the interrupted Drain returns
-// ErrDrainInterrupted, not a nil error). SetTools is safe at any time; the
+// in-flight Drain (both cancel it, and the interrupted Drain returns
+// ErrDrainInterrupted, not a nil error). SetTools is safe at any time. The
 // new tools apply to subsequent dispatches.
 type Agent interface {
 	Query(content string)
@@ -111,7 +111,7 @@ type Agent interface {
 	// Returns all post-system messages when id is 0 or has been compacted away.
 	SnapshotSinceID(id uint64) []Message
 	// MarkIterationBoundary records the current HistoryID watermark as the start of the active iter's content.
-	// Safe to call multiple times per iter; each call updates the watermark.
+	// Safe to call multiple times per iter. Each call updates the watermark.
 	MarkIterationBoundary()
 	// IterationBoundaryID returns the current iter watermark.
 	IterationBoundaryID() uint64

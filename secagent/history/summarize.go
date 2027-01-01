@@ -130,7 +130,7 @@ func RenderSnapshotForSummary(snapshot []agent.Message) string {
 			}
 			_, _ = fmt.Fprintf(&b, "TOOL [%s]: %s\n", name, util.Truncate(m.Content, 2400))
 		case "system":
-			continue // system already known by agent; skip
+			continue // system already known by agent, skip
 		default:
 			_, _ = fmt.Fprintf(&b, "%s: %s\n", m.Role, util.Truncate(m.Content, 2000))
 		}

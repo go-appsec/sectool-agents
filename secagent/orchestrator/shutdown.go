@@ -16,23 +16,23 @@ const (
 )
 
 // Shutdown coordinates a graceful, multi-stage termination of a Run.
-// Stage 1 cancels WorkersCtx (verify-only); stage 2 also cancels
-// VerifierCtx (dump unvalidated); stage 3 records a kill request.
+// Stage 1 cancels WorkersCtx (verify-only). Stage 2 also cancels
+// VerifierCtx (dump unvalidated). Stage 3 records a kill request.
 type Shutdown struct {
 	phase atomic.Int32
 
-	// WorkersCtx is canceled at stage 1; handed to workers and directors.
+	// WorkersCtx is canceled at stage 1, handed to workers and directors.
 	WorkersCtx    context.Context
 	workersCancel context.CancelFunc
 
-	// VerifierCtx is canceled at stage 2; handed to the verifier loop.
+	// VerifierCtx is canceled at stage 2, handed to the verifier loop.
 	VerifierCtx    context.Context
 	verifierCancel context.CancelFunc
 
 	// RootCtx is the parent context for teardown work outliving both worker- and verifier-level cancellations.
 	RootCtx context.Context
 
-	// mu guards the bound cancels and killFunc; signal handling may race with Run binding them.
+	// mu guards the bound cancels and killFunc (signal handling may race with Run binding them).
 	mu           sync.Mutex
 	workerStop   []context.CancelFunc // extra cancels for contexts Run derives from its own ctx
 	verifierStop []context.CancelFunc
@@ -108,7 +108,7 @@ func (s *Shutdown) stopVerifiers() {
 }
 
 // SetKillFunc registers kill as the synchronous teardown run at the kill
-// stage; used to reap the spawned sectool child before forced exit. Pass nil
+// stage, used to reap the spawned sectool child before forced exit. Pass nil
 // to clear.
 func (s *Shutdown) SetKillFunc(kill func()) {
 	if s == nil {

@@ -9,7 +9,7 @@ import (
 const statusSummaryRequest = "Provide a single concise and clearly worded sentence summarizing what you are currently investigating and what you will try next."
 
 // statusTokenBudget is the input-side token cap for the history window in a
-// status-summary request; separate from the output cap passed as MaxTokens.
+// status-summary request, separate from the output cap passed as MaxTokens.
 const statusTokenBudget = 2000
 
 // toolResultPlaceholder replaces role=tool content in the summary prompt. The message is kept so
@@ -62,7 +62,7 @@ func summarizeStatusVia(ctx context.Context, a *OpenAIAgent, client ChatClient,
 	// Normalize to inline-think shape so the summary model sees a consistent
 	// format regardless of the underlying agent's reasoning format.
 	normalized := a.cfg.Reasoning.ForSummary(a.history.Snapshot())
-	// Strip tool-error noise; skip the LLM call if nothing substantive remains
+	// strip tool-error noise, skip the LLM call if nothing substantive remains
 	filtered := FilterErrorMessages(normalized)
 	if !HasSubstantiveMessages(filtered) {
 		return "", "", nil

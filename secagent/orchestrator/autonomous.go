@@ -11,7 +11,7 @@ import (
 
 // workerRunResult carries the WorkerState fields one autonomous run produces.
 // Run goroutines build it privately instead of mutating the shared
-// WorkerState; the controller applies it at join time via
+// WorkerState. The controller applies it at join time via
 // WorkerState.ApplyRunResult, making the join the sole synchronization
 // point between the two goroutines.
 type workerRunResult struct {
@@ -22,7 +22,7 @@ type workerRunResult struct {
 }
 
 // newWorkerRunResult seeds a result with w's cross-run error tracking.
-// Called on the controller goroutine at fire time; the run goroutine owns
+// Called on the controller goroutine at fire time. The run goroutine owns
 // the value from then on.
 func newWorkerRunResult(w *WorkerState) workerRunResult {
 	return workerRunResult{
@@ -64,7 +64,7 @@ func drainOne(ctx context.Context,
 }
 
 // updateToolErrorSignatures records summary's error-tool signatures into
-// rs.RecentToolErrors. Error-free turns decay the window by one entry;
+// rs.RecentToolErrors. Error-free turns decay the window by one entry.
 // rs.CoachedErrorSig latches until its signature decays out.
 func updateToolErrorSignatures(rs *workerRunResult, summary agent.TurnSummary) {
 	var sawError bool
@@ -108,7 +108,7 @@ func RunWorkerUntilEscalation(ctx context.Context,
 		summary, err := drainOne(ctx, w, rs, candidates, log)
 		if err != nil {
 			if errors.Is(err, agent.ErrDrainInterrupted) {
-				// retarget discarded the run; the caller refires with fresh state
+				// retarget discarded the run, the caller refires with fresh state
 				return rs.AutonomousTurns, err
 			}
 			rs.EscalationReason = EscalationError
@@ -125,13 +125,13 @@ func RunWorkerUntilEscalation(ctx context.Context,
 
 // runOneWorker drains w for one iteration and returns the run's result.
 // One recovery attempt is made on mid-iter error. rs carries the cross-run
-// error tracking seeded at fire time; the controller applies the result to
+// error tracking seeded at fire time. The controller applies the result to
 // w at join time.
 func runOneWorker(ctx context.Context,
 	w *WorkerState, rs workerRunResult, candidates *CandidatePool, log *Logger) workerRunResult {
 	_, err := RunWorkerUntilEscalation(ctx, w, &rs, candidates, log)
 	if errors.Is(err, agent.ErrDrainInterrupted) {
-		// interrupted by retarget; the refire replaces this run, no recovery
+		// interrupted by retarget, the refire replaces this run, no recovery
 		return rs
 	}
 	if err != nil && w.LastInstruction != "" {
@@ -144,7 +144,7 @@ func runOneWorker(ctx context.Context,
 		if err2 != nil {
 			rs.EscalationReason = EscalationError
 		} else {
-			// Outcome of the final turn; a productive recovery is not an error.
+			// outcome of the final turn, a productive recovery is not an error
 			rs.EscalationReason = summary.EscalationReason
 		}
 	}

@@ -37,7 +37,7 @@ func wrapThinkBlock(s string) string {
 }
 
 // StripThinkBlocks removes recognized thinking-block variants from s,
-// handling mixed and nested blocks. Unclosed blocks are left intact; pair
+// handling mixed and nested blocks. Unclosed blocks are left intact, pair
 // with HasLeadingThinkOpen to detect them.
 func StripThinkBlocks(s string) string {
 	opens := thinkOpenRe.FindAllStringIndex(s, -1)

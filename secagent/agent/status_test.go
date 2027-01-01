@@ -45,7 +45,7 @@ func TestSummarizeStatus(t *testing.T) {
 	})
 
 	t.Run("cancel_during_acquire", func(t *testing.T) {
-		// Pool is held empty; context cancel must abort Acquire deterministically
+		// pool is held empty, context cancel must abort Acquire deterministically
 		pool := NewClientPool(&fakeChatClient{}, 1)
 		held, err := pool.Acquire(t.Context())
 		require.NoError(t, err)
@@ -71,7 +71,7 @@ func TestSummarizeStatus(t *testing.T) {
 	})
 
 	t.Run("skips_no_substance", func(t *testing.T) {
-		// Filtered transcript collapses to system+user only; must not call the LLM
+		// filtered transcript collapses to system+user only, must not call the LLM
 		client := &fakeChatClient{
 			responses: []ChatResponse{{Content: "should not be called"}},
 			errors:    []error{errors.New("LLM should not fire")},
@@ -123,7 +123,7 @@ func TestSummarizeStatusVia(t *testing.T) {
 	})
 
 	t.Run("truncated_think_tail", func(t *testing.T) {
-		// Truncation mid-think: no close tag, empty line and tail carries the fragment.
+		// truncation mid-think, no close tag, empty line and tail carries the fragment
 		client := &fakeChatClient{responses: []ChatResponse{{
 			Content: "<think>I was planning to test the OAuth redirect next",
 		}}}

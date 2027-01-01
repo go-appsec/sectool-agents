@@ -104,7 +104,7 @@ func TestFormatCompletedRoster(t *testing.T) {
 func TestDirectorPromptBudgetGuidance(t *testing.T) {
 	t.Parallel()
 
-	// Prompt prose must track the code constants; drift under-budgets workers.
+	// Prompt prose must track the code constants, drift under-budgets workers
 	prompt := prompts.BuildDirectorDecisionSystemPrompt(4, false)
 	assert.Contains(t, prompt,
 		fmt.Sprintf("integer 1–%d, default %d", maxAutonomousBudget, defaultAutonomousBudget))

@@ -21,14 +21,14 @@ type State struct {
 }
 
 // SectoolVersionCheckEntry caches the staleness-check outcome.
-// Status is "ok" or "failed"; LatestVersion is only set when Status == "ok".
+// Status is "ok" or "failed". LatestVersion is only set when Status == "ok".
 type SectoolVersionCheckEntry struct {
 	LatestVersion string `json:"latest_version,omitempty"`
 	CheckedAt     int64  `json:"checked_at"`
 	Status        string `json:"status"`
 }
 
-// Load returns the state at path; missing or corrupt files yield an empty State without error.
+// Load returns the state at path. Missing or corrupt files yield an empty State without error.
 func Load(path string) (*State, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

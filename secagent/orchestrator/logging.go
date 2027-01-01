@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"sort"
 	"strconv"
@@ -48,7 +49,7 @@ func (l *Logger) AttachNarrator(n *Narrator) {
 	l.mu.Unlock()
 }
 
-// NewLogger returns a Logger appending JSON records to path; stderr receives the human-readable mirror.
+// NewLogger returns a Logger appending JSON records to path. Stderr receives the human-readable mirror.
 func NewLogger(path string) (*Logger, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
@@ -109,15 +110,15 @@ func shouldMirror(tag, msg string, fields map[string]any) bool {
 	case "narrate":
 		// "empty" fires every tick when a reasoning model burns its whole
 		// token budget inside an unclosed think block with no truncated-think
-		// fallback either. Noisy on stderr; keep the JSON record for diagnostics.
+		// fallback, noisy on stderr, keep the JSON record for diagnostics
 		return !strings.HasSuffix(msg, ": empty")
 	case "worker":
-		// per-turn escalation lines anchor human reading; drain-error is signal
+		// per-turn escalation lines anchor human reading, drain-error is signal
 		return msg == "turn" || msg == "seeded" || strings.Contains(msg, "error")
 	case "direct":
 		return strings.Contains(msg, "error")
 	case "tool":
-		// tool lifecycle is chatty; only surface slow/timeout/error outcomes
+		// tool lifecycle is chatty, only surface slow/timeout/error outcomes
 		switch msg {
 		case toolMsgTimeout, toolMsgSlow:
 			return true
@@ -128,7 +129,7 @@ func shouldMirror(tag, msg string, fields map[string]any) bool {
 		}
 		return false
 	case "agent":
-		// request/response telemetry is file-only; malformed-args is signal
+		// request/response telemetry is file-only, malformed-args is signal
 		return msg == "malformed-args"
 	}
 	return false
@@ -146,9 +147,7 @@ func buildJSONLine(now time.Time, tag, msg string, fields map[string]any) []byte
 		"level": "info",
 		"msg":   msg,
 	}
-	for k, v := range fields {
-		record[k] = v
-	}
+	maps.Copy(record, fields)
 	b, err := json.Marshal(record)
 	if err != nil {
 		return nil

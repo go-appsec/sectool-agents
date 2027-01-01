@@ -13,7 +13,7 @@ type WorkerDecision struct {
 	WorkerID         int
 	Instruction      string // required for continue/expand
 	Reason           string // required for stop
-	AutonomousBudget int    // 1..20; 0 means defaultAutonomousBudget at apply time
+	AutonomousBudget int    // 1..20, 0 means defaultAutonomousBudget at apply time
 	// Fork, when non-nil, also spawns a child inheriting this worker's chronicle.
 	Fork *ForkSubAction
 }
@@ -37,20 +37,6 @@ type CompletedWorker struct {
 	StoppedAt int    // iteration when retired
 	Reason    string // director reason, "stall-force-stop", or empty
 	Summary   string // third-person recap of the worker's investigation
-}
-
-// FindingFiled is a verifier-filed finding.
-type FindingFiled struct {
-	Title                  string
-	Severity               string
-	Endpoint               string
-	Description            string
-	ReproductionSteps      string
-	Evidence               string
-	Impact                 string
-	VerificationNotes      string
-	SupersedesCandidateIDs []string
-	FollowUpHint           string
 }
 
 // CandidateDismissal records a dismissal.

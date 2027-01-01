@@ -39,9 +39,9 @@ type OpenAIFactory struct {
 	Pool      *agent.ClientPool
 	Malformed *MalformedCounter
 	Log       *Logger
-	// Reasoning handler; nil falls back to inline.
+	// Reasoning handler, nil falls back to inline.
 	Reasoning agent.ReasoningHandler
-	// Summarizer enables worker compaction callbacks; nil disables.
+	// Summarizer enables worker compaction callbacks, nil disables.
 	Summarizer *history.Summarizer
 	// ReconSummary is prepended to non-recon worker system prompts.
 	ReconSummary string
@@ -246,7 +246,7 @@ func (f *OpenAIFactory) withRecon(systemPrompt, reconMission string) string {
 	return out
 }
 
-// NewWorker returns a worker agent with the given id; maxWorkers is the run's
+// NewWorker returns a worker agent with the given id. maxWorkers is the run's
 // stable parallelism cap surfaced in the worker prompt.
 func (f *OpenAIFactory) NewWorker(id, maxWorkers int) (agent.Agent, error) {
 	return f.buildAgent(
@@ -276,7 +276,7 @@ func (f *OpenAIFactory) NewReconWorker(reconMission string) (agent.Agent, error)
 		true,
 		nil,
 		true,  // RetireOnPressure: recon stops cleanly at high watermark
-		false, // RetireOnPressure short-circuits maybeCompact, so callbacks are unreachable; skip wiring
+		false, // RetireOnPressure short-circuits maybeCompact so callbacks are unreachable, skip wiring
 	), nil
 }
 
@@ -358,8 +358,8 @@ func buildClientPool(baseURL, apiKey, model string, n int, httpTimeout time.Dura
 type workerSpawnFunc func(ctx context.Context, id int, assignment string) (*WorkerState, error)
 
 // newWorkerSpawner returns a workerSpawnFunc that provisions workers against the MCP endpoint at mcpURL.
-// maxWorkers is the run's parallelism cap baked into the worker system prompt;
-// allowBash grants every agent role the unrestricted bash tool (--allow-bash);
+// maxWorkers is the run's parallelism cap baked into the worker system prompt.
+// allowBash grants every agent role the unrestricted bash tool (--allow-bash).
 // bg tracks their backgrounded processes (nil disables background=true).
 func newWorkerSpawner(mcpURL string, toolResultMaxBytes int,
 	factory AgentFactory, candidates *CandidatePool, writer *FindingWriter,
@@ -395,7 +395,7 @@ func newWorkerSpawner(mcpURL string, toolResultMaxBytes int,
 }
 
 // Run starts sectool and drives the iteration loop until cfg.MaxIterations is reached or the director ends the run.
-// attached signals that an MCP server is already reachable at cfg.MCPPort; when true no child sectool is launched.
+// attached signals that an MCP server is already reachable at cfg.MCPPort. When true no child sectool is launched.
 func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd *Shutdown) error {
 	// derive phase-scoped contexts from ctx so staged shutdown (via the bound
 	// cancels) and caller cancellation both reach worker/verifier runs.
@@ -406,8 +406,8 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 	sd.BindWorkerCancel(workerStop)
 	sd.BindVerifierCancel(verifierStop)
 
-	// backgrounded bash commands must die even on the stage-3 kill path,
-	// which exits without running defers; ctx cancel covers earlier exits
+	// backgrounded bash commands must die even on the stage-3 kill path
+	// (which exits without running defers), ctx cancel covers earlier exits
 	bg := NewBashBackground(ctx)
 	defer bg.KillAll()
 
@@ -416,8 +416,8 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 		return fmt.Errorf("sectool start: %w", err)
 	}
 	defer srv.Terminate()
-	// reap the child on the stage-3 kill path, which exits without running defers;
-	// also take out any backgrounded bash commands
+	// reap the child on the stage-3 kill path, which exits without running defers,
+	// and take out any backgrounded bash commands
 	sd.SetKillFunc(func() {
 		srv.Terminate()
 		bg.KillAll()
@@ -437,8 +437,8 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 		})
 	}
 
-	// withBash appends the bash tool when --allow-bash grants shell access;
-	// workers, recon, and the verifier get it, directors direct workers instead
+	// withBash appends the bash tool when --allow-bash grants shell access for
+	// workers, recon, and the verifier, directors direct workers instead
 	withBash := func(tools []agent.ToolDef) []agent.ToolDef {
 		if !cfg.AllowBash {
 			return tools
@@ -473,28 +473,27 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 	if err != nil {
 		return fmt.Errorf("load findings dir: %w", err)
 	}
-	// shared between worker hot path, verifier dedup, and async merger; main
-	// model only; the log model produced too many false-merge verdicts
+	// shared between worker hot path, verifier dedup, and async merger, main
+	// model only (the log model produced too many false-merge verdicts)
 	dedupReviewer := &OpenAIDedupReviewer{
 		Pool:  pool,
 		Model: cfg.Model,
 		Log:   log,
 	}
-	// load-bearing summaries (worker recall, director planning compaction); main model
+	// load-bearing summaries (worker recall, director planning compaction), main model
 	summarizer := &history.Summarizer{
 		Pool:  pool,
 		Model: cfg.Model,
 		Log:   log,
 	}
 	factory.Summarizer = summarizer
-	// cap=4 so a candidate flurry can't saturate the shared pool. Wait before
-	// the shutdown dump so failed merges have landed in the pool first, and
-	// again via defer so early returns never lose work mid-merge; Wait also
-	// quiesces, so stragglers still unwinding recover via the candidate pool.
+	// cap=4 so a candidate flurry can't saturate the shared pool, wait before
+	// the shutdown dump and via defer so failed merges land in the pool first,
+	// wait also quiesces stragglers still unwinding via the candidate pool
 	asyncMerger := newAsyncMerger(ctx, dedupReviewer, writer, candidates, log, 4)
 	defer asyncMerger.Wait()
 
-	// retired-worker registry; mutated on the main goroutine
+	// retired-worker registry, mutated on the main goroutine
 	var completed []CompletedWorker
 	retireQueue := newRetireQueue(ctx, summarizer, cfg.Prompt, log, 4)
 	defer retireQueue.Wait()
@@ -508,7 +507,7 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 		return fmt.Errorf("new verifier: %w", err)
 	}
 	defer func() { _ = verifier.Close() }()
-	// two phase-scoped director agents share DirectorChat; split prompts
+	// two phase-scoped director agents share DirectorChat, the split prompts
 	// stop the model from hallucinating wrong-phase tools
 	decisionDirector, err := factory.NewDecisionDirector()
 	if err != nil {
@@ -596,7 +595,7 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 	}
 	workers = append(workers, w1)
 
-	// canonical long-lived chat; each director call installs a compacted view via ReplaceHistory
+	// canonical long-lived chat, each director call installs a compacted view via ReplaceHistory
 	dirChat := NewDirectorChat()
 
 	// captured by closures so end_run / takenIDs see live state
@@ -635,7 +634,7 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 		return out
 	}
 
-	// pushed to the narrator via SetActiveAgents; narrator never dereferences controller-owned state directly
+	// pushed to the narrator via SetActiveAgents (narrator never dereferences controller-owned state directly)
 	currentPhase := "idle"
 
 	computeActiveAgents := func() []NamedAgent {
@@ -675,8 +674,8 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 		// wait on narration that the operator doesn't care about anymore
 		Parent: ctx,
 	}, log)
-	// narrCtx cancels in-flight narration on Run teardown; derived from ctx so
-	// ctrl+c propagation and Close-based aborts both reach pending summaries.
+	// narrCtx cancels in-flight narration on Run teardown, derived from ctx so
+	// ctrl+c propagation and Close-based aborts both reach pending summaries
 	narrCtx, narrCancel := context.WithCancel(ctx)
 	log.AttachNarrator(narrator)
 	defer func() {
@@ -704,10 +703,9 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 		narrator.TriggerNow(narrCtx)
 	}
 
-	// fires one worker's iter run as a goroutine; the returned join blocks
-	// for the run result but abandons the wait once the run or caller context
-	// fires without a result landing (wedged run goroutine). Run state is
-	// seeded here (and applied at join time) so run goroutines never mutate
+	// fires one worker's iter run as a goroutine, the returned join blocks for
+	// the result but abandons the wait on a wedged run goroutine. Run state is
+	// seeded here and applied at join time so run goroutines never mutate
 	// shared WorkerState.
 	fire := func(fctx context.Context, w *WorkerState) WorkerJoinFunc {
 		rs := newWorkerRunResult(w)
@@ -720,7 +718,7 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 		}
 	}
 
-	// provisions a forked child; chronicle inheritance happens in direct.go
+	// provisions a forked child, chronicle inheritance happens in direct.go
 	spawnChild := func(sctx context.Context, id int, instruction string) (*WorkerState, error) {
 		nw, err := spawn(sctx, id, instruction)
 		if err != nil {
@@ -734,7 +732,7 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 		retireQueue.Submit(w, reason, iter)
 	}
 
-	// drains completed retire results into dirChat + completed; idempotent
+	// drains completed retire results into dirChat + completed, idempotent
 	applyRetiredSummaries := func() {
 		for _, r := range retireQueue.DrainCompleted() {
 			if r.Summary != "" {
@@ -838,8 +836,8 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 		iterStatus := statusLine(iteration, cfg.MaxIterations, writer.RunCount())
 
 		if iteration == 1 && !cfg.SkipRecon {
-			// iter-1 recon: retire w1, review, plan; fallback to single-worker
-			// plan if synthesis didn't commit (avoids iter-2 alive-check kill).
+			// iter-1 recon: retire w1, review, plan, with a single-worker plan
+			// fallback when synthesis didn't commit (avoids iter-2 alive-check kill)
 			dirChat.AppendWorkerActivity(w1.ID, iteration, snapshotWorkerIterActivity(w1))
 			retire(w1, "recon complete", iteration)
 			if r, ok := retireQueue.WaitOne(ctx); ok {
@@ -861,7 +859,7 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 					"summary_chars":      len(r.Summary),
 					"summary_tokens_est": agent.EstimateStringTokens(r.Summary),
 				})
-				// canonical summary is in factory.ReconSummary; release backing storage
+				// canonical summary is in factory.ReconSummary, release backing storage
 				w1.Chronicle.Reset()
 			}
 			LatchStallWarnings(workers, cfg.StallWarnAfter)
@@ -879,7 +877,7 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 				break
 			}
 			if !decisions.HasPlan {
-				// synthesis failed to plan even after retry; inject a default so iter 2 has work
+				// synthesis failed to plan even after retry, inject a default so iter 2 has work
 				fallback := []PlanEntry{{WorkerID: 2, Assignment: cfg.Prompt}}
 				decisions.SetPlan(fallback)
 				log.Log("recon", "synthesis produced no plan — injecting fallback worker 2", map[string]any{
@@ -895,8 +893,8 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 			continue
 		}
 
-		// directors get sectool tools so they can spot-check rather than hallucinate;
-		// no bash — shell work is delegated to workers via directives
+		// directors get sectool tools so they can spot-check rather than hallucinate,
+		// no bash, shell work is delegated to workers via directives
 		decisionDirector.SetTools(append(slices.Clone(decisionDirectorSectoolDefs),
 			DecisionToolDefs(decisions, takenIDsFn, log)...))
 		decRes := RunDecisionPhase(workerRunCtx, DecisionPhaseInput{
@@ -908,9 +906,9 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 			SpawnChild: spawnChild,
 			Retire:     retire,
 		}, log)
-		// publish joins immediately so every exit path (end_run included)
-		// sees the fired runs; plan retargets below cancel/replace in-flight
-		// runs instead of double-Draining
+		// publish joins immediately so every exit path (end_run included) sees the
+		// fired runs, plan retargets below cancel/replace in-flight runs instead
+		// of double-Draining
 		publishJoins(inflight, decRes)
 		LatchStallWarnings(workers, cfg.StallWarnAfter)
 		applyRetiredSummaries()
@@ -929,7 +927,7 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 			log.Log("controller", "end_run", map[string]any{"summary": decisions.EndRunSummary})
 			appendIterationHistory(workers, aliveAtStart, angleAt, workerRuns, decisions, candidates, candidatesBefore, iteration)
 			// cancel decision-phase runs so none executes into shutdown
-			// finalization; the post-loop harvest joins them once wound down
+			// finalization, the post-loop harvest joins them once wound down
 			workerStop()
 			break
 		}
@@ -945,10 +943,10 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 	// join runs the loop fired but never harvested (end_run / max-iterations exits)
 	_ = harvestInflight(ctx, inflight, log)
 
-	// all worker submissions are joined; settle pending merges before final
-	// verification, the unvalidated dump, and the summary below so none of
-	// them race in-flight merge goroutines rewriting writer state; also
-	// quiesces so any straggler submit is recovered into the candidate pool
+	// all worker submissions are joined, settle pending merges before the final
+	// verification, unvalidated dump, and summary so none of them race in-flight
+	// merge goroutines rewriting writer state, wait also quiesces any straggler
+	// submit into the candidate pool
 	asyncMerger.Wait()
 
 	// graceful-shutdown stage 1: one final verification pass over leftovers
@@ -973,8 +971,8 @@ func Run(ctx context.Context, cfg *config.Config, attached bool, log *Logger, sd
 		}
 	}
 
-	// dump leftovers on every exit path: shutdown honors the graceful-shutdown
-	// guarantee, and a normal exit (end_run, max-iterations) must not silently
+	// dump leftovers on every exit path, shutdown honors the graceful-shutdown
+	// guarantee and a normal exit (end_run, max-iterations) must not silently
 	// drop worker evidence
 	var dumped int
 	if pending := candidates.Pending(); len(pending) > 0 {

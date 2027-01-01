@@ -17,14 +17,13 @@ const distillKeepTurns = 4
 
 const distillSystemPrompt = `You compress one or more tool-call results from a security-testing agent's history into 1-3 sentences of plain prose. Capture status codes, key fields, observed behavior, and cross-call patterns — anything the agent might need to reference later. Drop boilerplate, byte-level minutiae, and anything already obvious from the tool name. Return prose only — no preamble, no markdown headings or fences.`
 
-// TODO - tune distill batch sizing once OnCompact telemetry is available
 const (
 	distillMinBatchEvents = 3
 	distillMaxBatchEvents = 6
 	distillMinBatchBytes  = 2048
 )
 
-// DistillCallback returns an OnDistillResults callback; nil if s is unconfigured.
+// DistillCallback returns an OnDistillResults callback, nil if s is unconfigured.
 func DistillCallback(s *Summarizer) func(ctx context.Context, aux *AuxBudget, snapshot []agent.Message) ([]agent.Message, error) {
 	return func(ctx context.Context, aux *AuxBudget, snapshot []agent.Message) ([]agent.Message, error) {
 		if s == nil || s.Pool == nil || s.Model == "" {

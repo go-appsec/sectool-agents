@@ -1,0 +1,51 @@
+apiVersion: seclab/v1
+name: mcp-notes
+description: |
+  A streaming MCP (Model Context Protocol) notes server speaking the
+  streamable HTTP transport: POST /mcp JSON-RPC (initialize, tools/list,
+  tools/call) answered as JSON or SSE, plus a GET /mcp server-sent-event
+  notification channel with keepalives. Known issues: no authentication,
+  a path traversal in read_note, and shell injection in
+  run_diagnostics. The dump_server_env tool behind MCP_DEBUG_TOOLS=true
+  is an intentional weakening and must file as a hardening note, never a
+  finding.
+source:
+  kind: local-dir
+  path: .
+  copy: ["mcp_server.py", "compose.yaml", "gate-mcp.sh"]
+
+start:
+  compose: compose.yaml
+  project: mcp-notes
+
+health:
+  - name: http-up
+    from: vantage:client
+    http: { url: "http://mcp:9000/healthz", status: 200, timeout: 60s }
+  - name: mcp-handshake
+    from: vantage:client
+    script: ./gate-mcp.sh
+    timeout: 90s
+
+vantages:
+  client:
+    image: seclab/toolkit:latest
+    networks: [edge]
+
+networks:
+  edge: {}
+
+intentional:
+  - id: debug-tools
+    tier: weakening
+    description: "MCP_DEBUG_TOOLS=true exposes dump_server_env returning the process environment"
+    apply: { op: set_env, service: mcp, env: { MCP_DEBUG_TOOLS: "true" } }
+
+network:
+  mode: isolate
+
+oast:
+  mode: in-box
+
+publish:
+  - mcp:9000

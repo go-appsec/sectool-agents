@@ -42,7 +42,7 @@ func TestExtractProse(t *testing.T) {
 	}{
 		{name: "plain_prose", in: "The worker is scanning OAuth endpoints.", want: "The worker is scanning OAuth endpoints."},
 		{name: "strips_think_and_fences", in: "<think>planning</think>```\nworker is scanning OAuth endpoints\n```", want: "worker is scanning OAuth endpoints"},
-		// Unclosed think survives the stripper; caller must fall back to Tail.
+		// unclosed think survives the stripper, caller must fall back to Tail
 		{name: "unclosed_think_empty", in: "<think>I was planning to test the OAuth redirect next", want: ""},
 		{name: "summary_field", in: `{"summary": "running replay_send"}`, want: "running replay_send"},
 		{name: "text_field", in: `{"text": "analyzing response."}`, want: "analyzing response."},

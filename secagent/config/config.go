@@ -17,16 +17,16 @@ type Config struct {
 	BaseURL       string
 	APIKey        string
 	Model         string // workers, verifier, director, summarizer, dedup/merge classify
-	LogModel      string // narrator; defaults to Model
+	LogModel      string // narrator, defaults to Model
 	AgentPoolSize int    // shared pool size
 
 	// API format
-	AnthropicMessages  bool // force the Anthropic Messages API; off = auto-detect
+	AnthropicMessages  bool // force the Anthropic Messages API, off = auto-detect
 	AnthropicMaxTokens int  // default max_tokens for Messages API requests
 
 	// Context / compaction
 	MaxContext         int // workers, verifier, director context window
-	LogMaxContext      int // log-model context window; defaults to MaxContext
+	LogMaxContext      int // log-model context window, defaults to MaxContext
 	ToolResultMaxBytes int
 	HighWatermark      float64
 	LowWatermark       float64
@@ -37,8 +37,8 @@ type Config struct {
 	ProxyPort        int
 	MCPPort          int
 	SkipVersionCheck bool   // skip the best-effort sectool version staleness check at startup
-	SectoolBinary    string // user preference via --sectool-bin; main overwrites with the resolved absolute path
-	SectoolStatePath string // resolved at startup (not flag-backed); set by main
+	SectoolBinary    string // user preference via --sectool-bin, main overwrites with the resolved absolute path
+	SectoolStatePath string // resolved at startup (not flag-backed), set by main
 
 	// Loop
 	Prompt           string
@@ -70,7 +70,7 @@ func (c *Config) NarrateTimeout() time.Duration {
 
 // LogPoolSize returns the dedicated log-pool capacity.
 func (c *Config) LogPoolSize() int {
-	// shared backend -> 1 slot; distinct log model -> 2 so async narration can overlap
+	// shared backend -> 1 slot, distinct log model -> 2 so async narration can overlap
 	if c.LogModel == "" || c.LogModel == c.Model {
 		return 1
 	}
@@ -180,7 +180,7 @@ func (c *Config) EffectiveKeepThinkTurns(maxContext int) int {
 	if c.KeepThinkTurns > 0 {
 		return c.KeepThinkTurns
 	}
-	// tighter window for small contexts; think blocks can be large
+	// tighter window for small contexts, think blocks can be large
 	if maxContext <= 128_000 {
 		return 4
 	}

@@ -15,7 +15,7 @@ import (
 // in its own process group with stdout/stderr in temp files, gets a stopped
 // line appended to both log files on exit, and is killed by KillAll.
 type BashBackground struct {
-	ctx    context.Context // run lifetime; canceled when Run ends or KillAll fires
+	ctx    context.Context // run lifetime, canceled when Run ends or KillAll fires
 	cancel context.CancelCauseFunc
 	wg     sync.WaitGroup
 }
@@ -33,8 +33,8 @@ func NewBashBackground(parent context.Context) *BashBackground {
 const killWaitTimeout = 5 * time.Second
 
 // KillAll kills every tracked process group and waits for the stopped lines
-// to land in the log files. Idempotent; the wait is bounded by
-// killWaitTimeout — stopped lines are best-effort.
+// to land in the log files. Idempotent. The wait is bounded by
+// killWaitTimeout and stopped lines are best-effort.
 func (b *BashBackground) KillAll() {
 	b.cancel(nil)
 	done := make(chan struct{})
@@ -49,8 +49,8 @@ func (b *BashBackground) KillAll() {
 }
 
 // Start runs command via `bash -c` in its own process group with stdout and
-// stderr redirected to separate temp files. ctx is the tool-call context —
-// it is checked for aborts but the job outlives it, so it is detached with
+// stderr redirected to separate temp files. ctx is the tool-call context,
+// checked for aborts, but the job outlives it and runs detached via
 // context.WithoutCancel. Returns the tool-result text naming the pid and
 // both log paths.
 func (b *BashBackground) Start(ctx context.Context, command string) (string, error) {
@@ -76,8 +76,8 @@ func (b *BashBackground) Start(ctx context.Context, command string) (string, err
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), "bash", "-c", command)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	// own process group so kills take out the whole child tree; the tracker's
-	// ctx never fires, so Cancel stays dormant and reap does the group kill
+	// own process group so kills take out the whole child tree (the tracker's
+	// ctx never fires, so Cancel stays dormant and reap does the group kill)
 	armProcessGroup(cmd, killWaitTimeout)
 
 	b.wg.Add(1)

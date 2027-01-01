@@ -7,7 +7,7 @@ import (
 	"github.com/go-appsec/sectool-agents/secagent/agent"
 )
 
-// RunOneShot runs a single chat completion via pool; returns the trimmed response content.
+// RunOneShot runs a single chat completion via pool and returns the trimmed response content.
 func RunOneShot(ctx context.Context, pool *agent.ClientPool,
 	model, system, user string, maxTokens int, reasoningEffort string, temperature *float32) (string, error) {
 	client, err := pool.Acquire(ctx)

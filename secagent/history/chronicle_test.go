@@ -253,8 +253,8 @@ func TestChronicle_ApplySelfPrune(t *testing.T) {
 	})
 
 	t.Run("iters_shorter_than_messages", func(t *testing.T) {
-		// Desync is repaired before pruning; the untagged tail gets a
-		// compacted-bucket iter instead of being silently skipped.
+		// desync is repaired before pruning, the untagged tail gets a
+		// compacted-bucket iter instead of being silently skipped
 		c := &Chronicle{
 			messages: []agent.Message{
 				{
@@ -268,7 +268,7 @@ func TestChronicle_ApplySelfPrune(t *testing.T) {
 		}
 		dropped := c.ApplySelfPrune([]string{"a"})
 		assert.Equal(t, 1, dropped)
-		// Empty assistant shell + its tool result both gone; trailing remains
+		// empty assistant shell and its tool result both gone, trailing remains
 		require.Len(t, c.messages, 1)
 		assert.Equal(t, "trailing", c.messages[0].Content)
 		assert.Equal(t, []int{0}, c.iters)
@@ -354,7 +354,7 @@ func TestSnapshotSinceBoundary(t *testing.T) {
 		require.Len(t, out, 2)
 		assert.Equal(t, "assistant", out[0].Role)
 		assert.Equal(t, "tool", out[1].Role)
-		// Mutate the returned slice; the agent's internal snapshot must be untouched
+		// mutating the returned slice must not touch the agent's internal snapshot
 		out[0].Content = "mutated"
 		assert.Equal(t, "thinking", fake.SnapshotMessages[1].Content)
 	})

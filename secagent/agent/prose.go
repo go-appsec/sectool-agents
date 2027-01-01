@@ -23,7 +23,7 @@ var outputMarkers = []string{
 	"response:",
 }
 
-// jsonSummaryFields are field names we'll probe on a JSON-wrapped response to extract the actual prose line.
+// jsonSummaryFields are field names probed on a JSON-wrapped response to extract the actual prose line.
 var jsonSummaryFields = []string{
 	"summary", "status", "description", "message",
 	"text", "content", "response", "output", "answer",
@@ -36,7 +36,7 @@ func ExtractProse(s string) string {
 	if s == "" {
 		return ""
 	}
-	// Unclosed think tag residue, not usable prose; caller should fall back to Tail/TruncatedThinkTail.
+	// unclosed think tag residue, not usable prose, caller falls back to Tail/TruncatedThinkTail
 	if HasLeadingThinkOpen(s) {
 		return ""
 	}

@@ -13,7 +13,7 @@ import (
 	"github.com/go-appsec/sectool-agents/secagent/agent"
 )
 
-// sequenceClient returns each scripted response in order; errors are matched against the same index.
+// sequenceClient returns each scripted response in order. Errors are matched against the same index.
 type sequenceClient struct {
 	mu        sync.Mutex
 	idx       int32
@@ -161,7 +161,7 @@ func TestSelfPruneCallback(t *testing.T) {
 		assert.Contains(t, dropIDs, "cA")
 		assert.Contains(t, dropIDs, "cC")
 		assert.Equal(t, 2, client.callCount())
-		// First attempt: no temperature override; retry: bumped
+		// first attempt has no temperature override, retry bumps it
 		assert.Nil(t, client.requests[0].Temperature)
 		require.NotNil(t, client.requests[1].Temperature)
 		assert.InEpsilon(t, selfPruneRetryTemperature, *client.requests[1].Temperature, 0.0001)
@@ -270,7 +270,7 @@ func TestSelfPruneCallbackSkipsRepairErrors(t *testing.T) {
 			snap[i].IsRepairError = true
 		}
 	}
-	// with cC excluded the listing reindexes; #3 now maps to cD
+	// with cC excluded the listing reindexes, #3 now maps to cD
 	client := &sequenceClient{
 		responses: []agent.ChatResponse{{Content: `{"remove":[3]}`}},
 	}

@@ -8,7 +8,7 @@ import (
 )
 
 // RetireResult holds one retirement result. Empty Summary indicates
-// summarize failure; retirement is still recorded.
+// summarize failure, retirement is still recorded.
 type RetireResult struct {
 	WorkerID int
 	Iter     int
@@ -27,7 +27,7 @@ type RetireQueue struct {
 	results chan RetireResult
 }
 
-// newRetireQueue returns a RetireQueue; capacity caps simultaneous summarize calls.
+// newRetireQueue returns a RetireQueue. Capacity caps simultaneous summarize calls.
 func newRetireQueue(ctx context.Context, sum *history.Summarizer, mission string, log *Logger, capacity int) *RetireQueue {
 	if capacity < 1 {
 		capacity = 1

@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 }
 
 func TestStartSectool(t *testing.T) {
-	// mutates readiness timers and cwd; keep cases serial
+	// mutates readiness timers and cwd, keep cases serial
 	t.Run("attached", func(t *testing.T) {
 		srv, err := StartSectool(t.Context(), 8080, 9119, stubBin, true, nil)
 		require.NoError(t, err)
@@ -142,7 +142,7 @@ func TestTerminate(t *testing.T) {
 	})
 }
 
-// freePort returns a free TCP port; racy but adequate for tests.
+// freePort returns a free TCP port, racy but adequate for tests.
 func freePort(t *testing.T) int {
 	t.Helper()
 	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")

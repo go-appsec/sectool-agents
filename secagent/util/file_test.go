@@ -38,6 +38,18 @@ func TestWriteFileAtomic(t *testing.T) {
 		assert.Len(t, entries, 1)
 	})
 
+	t.Run("applies_perm", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "state.json")
+		require.NoError(t, WriteFileAtomic(path, []byte("{}"), 0o600))
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		require.NoError(t, WriteFileAtomic(path, []byte("{}"), 0o644))
+		info, err = os.Stat(path)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+	})
+
 	t.Run("missing_dir_errors", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "nope")
 		assert.Error(t, WriteFileAtomic(filepath.Join(dir, "out.md"), []byte("x"), 0o644))

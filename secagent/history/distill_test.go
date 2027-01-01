@@ -95,7 +95,7 @@ func TestDistillCallback(t *testing.T) {
 		client := &sequenceClient{}
 		s := &Summarizer{Pool: poolOf(client), Model: "m", Log: NopLogger{}}
 		cb := DistillCallback(s)
-		// 2 eligible events < distillMinBatchEvents (3); trailing=4 keeps the
+		// 2 eligible events < distillMinBatchEvents (3), trailing=4 keeps the
 		// keepWindow tight so trailing events don't bleed into the eligible range
 		snap := buildDistillSnapshot(2, 4096, 4)
 
@@ -128,9 +128,8 @@ func TestDistillCallback(t *testing.T) {
 		snap := buildDistillSnapshot(6, 1024, 4)
 
 		out, err := cb(t.Context(), nil, snap)
-		// Callback errors are absorbed per the contract: failed batches stay raw.
-		// With only one batch and it failed, no successful batches means nil
-		// replacement so maybeCompact knows nothing changed.
+		// fail-open contract, failed batches stay raw and a nil replacement
+		// means nothing changed for maybeCompact
 		require.NoError(t, err)
 		assert.Nil(t, out)
 	})
@@ -204,7 +203,7 @@ func TestDistillCallback(t *testing.T) {
 		assert.Equal(t, 1, client.callCount())
 		assert.Equal(t, 1, aux.Skipped())
 
-		// only the first batch was distilled; the second batch plus the
+		// only the first batch was distilled, the second batch plus the
 		// trailing window stay raw
 		var distilled, raw int
 		for _, m := range out {

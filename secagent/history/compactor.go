@@ -17,10 +17,10 @@ var ErrStaleSnapshot = errors.New("compaction write-back skipped: history change
 type CompactorOptions struct {
 	Compaction       agent.CompactionOptions
 	RetireOnPressure bool
-	// AuxTimeout bounds each aux callback (self-prune, distill); 0 falls back
+	// AuxTimeout bounds each aux callback (self-prune, distill), 0 falls back
 	// to defaultAuxTimeout.
 	AuxTimeout time.Duration
-	// AuxCallBudget caps aux LLM calls per compaction pass; 0 falls back to
+	// AuxCallBudget caps aux LLM calls per compaction pass, 0 falls back to
 	// defaultAuxCallBudget.
 	AuxCallBudget         int
 	OnSelfPruneCandidates func(context.Context, *AuxBudget, []agent.Message) ([]string, error)
@@ -42,7 +42,7 @@ type LayeredCompactor struct {
 	opts CompactorOptions
 }
 
-// SetOnSelfPruneApplied swaps in a new post-apply hook; safe under concurrent use.
+// SetOnSelfPruneApplied swaps in a new post-apply hook, safe under concurrent use.
 func (c *LayeredCompactor) SetOnSelfPruneApplied(f func([]string)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -120,7 +120,7 @@ func (c *LayeredCompactor) MaybeCompact(ctx context.Context, h *agent.History) e
 	return err
 }
 
-// runSelfPrune applies self-prune drops; fails open on callback errors and
+// runSelfPrune applies self-prune drops. Fails open on callback errors and
 // skips the write-back when the history changed during the callback.
 func (c *LayeredCompactor) runSelfPrune(ctx context.Context, h *agent.History,
 	opts CompactorOptions, aux *AuxBudget) agent.CompactionReport {
@@ -146,7 +146,7 @@ func (c *LayeredCompactor) runSelfPrune(ctx context.Context, h *agent.History,
 	if len(dropSet) == 0 {
 		return report
 	}
-	// hook reports only IDs actually present; requests can reference
+	// hook reports only IDs actually present, requests can reference
 	// results already pruned by an earlier pass
 	dropped := DroppedToolResultIDs(snap, dropSet)
 	if len(dropped) == 0 {
@@ -169,7 +169,7 @@ func (c *LayeredCompactor) runSelfPrune(ctx context.Context, h *agent.History,
 	return report
 }
 
-// runDistill applies distill replacement; fails open on callback errors and
+// runDistill applies distill replacement. Fails open on callback errors and
 // skips the write-back when the history changed during the callback.
 func runDistill(ctx context.Context, h *agent.History, opts CompactorOptions, aux *AuxBudget) agent.CompactionReport {
 	before := h.EstimateTokens()

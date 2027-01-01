@@ -47,7 +47,7 @@ You also have a ` + "`bash`" + ` tool with unrestricted command execution on the
 `
 
 // BuildWorkerSystemPrompt renders the worker system prompt. maxWorkers is the
-// run's stable parallelism cap; the multi-worker addendum is included whenever
+// run's stable parallelism cap. The multi-worker addendum is included whenever
 // the cap allows more than one worker. allowBash appends the shell-access
 // addendum granted by --allow-bash.
 func BuildWorkerSystemPrompt(workerID, maxWorkers int, allowBash bool) string {

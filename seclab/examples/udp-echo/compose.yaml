@@ -1,0 +1,13 @@
+services:
+  app:
+    image: alpine/socat:latest
+    command: ["UDP-LISTEN:9999,fork", "PIPE"]
+    expose:
+      - "9999/udp"
+    networks:
+      - edge
+
+networks:
+  edge:
+    external: true
+    name: edge

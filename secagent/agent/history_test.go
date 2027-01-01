@@ -77,7 +77,7 @@ func TestHistory_Calibration(t *testing.T) {
 	})
 
 	t.Run("ema_converges", func(t *testing.T) {
-		// raw 108, real 216 -> ratio 2.0; EMA converges over many updates
+		// raw 108, real 216 -> ratio 2.0, EMA converges over many updates
 		got := run(func() {
 			for range 50 {
 				ObservePromptTokens("", 216, 108)
@@ -226,12 +226,12 @@ func TestHistory_IterationBoundaryID(t *testing.T) {
 		h.Append(Message{Role: RoleAssistant, Content: "iter content"})
 		iterID := h.Snapshot()[3].HistoryID
 
-		// Drop the two pre-boundary user messages, keep system + iter content.
+		// drop the two pre-boundary user messages, keep system + iter content
 		snap := h.Snapshot()
 		h.ReplaceAll([]Message{snap[0], snap[3]})
 
 		assert.Equal(t, watermark, h.IterationBoundaryID())
-		// Iter message keeps its ID; still > watermark.
+		// iter message keeps its ID, still > watermark
 		assert.Equal(t, iterID, h.Snapshot()[1].HistoryID)
 		assert.Greater(t, h.Snapshot()[1].HistoryID, h.IterationBoundaryID())
 	})
@@ -246,8 +246,8 @@ func TestHistory_IterationBoundaryID(t *testing.T) {
 		watermark := h.IterationBoundaryID()
 		survivorID := h.Snapshot()[3].HistoryID
 
-		// Drop the first iter message but retain a later one, the watermark
-		// stays valid and the survivor is still classified as iter content.
+		// drop the first iter message but retain a later one, the watermark
+		// stays valid and the survivor is still classified as iter content
 		snap := h.Snapshot()
 		h.ReplaceAll([]Message{snap[0], snap[3]})
 
